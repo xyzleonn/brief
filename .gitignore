@@ -34,8 +34,9 @@ yarn-error.log*
 .env*
 !.env.example
 
-# local embedded postgres data
+# local embedded postgres data & neon link
 /.data/
+/.neon
 
 # vercel
 .vercel
@@ -46,3 +47,4 @@ next-env.d.ts
 /dist/
 .vinext/
 .cloudflare/
+.neon

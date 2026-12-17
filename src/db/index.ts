@@ -11,11 +11,17 @@ const globalForDb = globalThis as unknown as {
 };
 
 function createPostgresDb(databaseUrl: string): DbInstance {
-  const client = postgres(databaseUrl, {
-    max: 10,
+  const url = new URL(databaseUrl);
+  url.searchParams.delete("channel_binding");
+  if (!url.searchParams.has("sslmode")) {
+    url.searchParams.set("sslmode", "require");
+  }
+  const client = postgres(url.toString(), {
+    max: 5,
     idle_timeout: 20,
     connect_timeout: 10,
     prepare: false, // Required for Cloudflare Hyperdrive / PgBouncer
+    ssl: "require",
   });
   return drizzlePostgres(client, { schema });
 }
