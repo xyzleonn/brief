@@ -1,6 +1,6 @@
 // Service worker: caches only static assets. Personalized HTML and API responses are never
 // stored, so one user's pages cannot be served to another from this cache.
-const CACHE_NAME = "tageslage-static-v3";
+const CACHE_NAME = "tageslage-static-v4";
 const OFFLINE_URL = "/offline.html";
 const MAX_ENTRIES = 100;
 
@@ -112,8 +112,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
-      icon: "/icons/icon.svg",
-      badge: "/icons/icon.svg",
+      icon: "/icons/icon-192.png",
+      badge: "/icons/favicon-32.png",
       data: { url: data.url },
     }),
   );

@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => ({
         "!/*/_next/static/*",
         "!/assets/*",
         "!/icons/*",
+        "!/favicon.ico",
         "!/offline.html",
         "!/sw.js",
       ],
