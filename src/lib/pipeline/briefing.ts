@@ -83,6 +83,17 @@ export async function runBriefingPipeline(opts: {
       )
       .limit(1);
 
+    // A run killed mid-save (Workers subrequest limit) leaves a published briefing
+    // without articles. Such a shell must not block regeneration.
+    if (existing.length > 0 && !existing[0].isDemo) {
+      const [hasArticle] = await db
+        .select({ id: generatedArticles.id })
+        .from(generatedArticles)
+        .where(eq(generatedArticles.briefingId, existing[0].id))
+        .limit(1);
+      if (!hasArticle) existing[0] = { ...existing[0], isDemo: true };
+    }
+
     if (existing.length > 0 && !existing[0].isDemo && !opts.force) {
       await db
         .update(researchRuns)

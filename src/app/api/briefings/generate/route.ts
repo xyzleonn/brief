@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { apiRoute, jsonError } from "@/lib/api/route";
 import { runBriefingPipeline } from "@/lib/pipeline/briefing";
+import { isCloudflareWorkers } from "@/lib/security/ssrf";
 import { sendPushToUser } from "@/lib/push/webpush";
 
 const GenerateSchema = z.object({
@@ -20,6 +21,9 @@ export const POST = apiRoute(
       userId: user.id,
       edition: parsed.data.edition,
       force: parsed.data.force,
+      // The cron keeps feeds fresh; ingesting here as well would use up the
+      // Workers subrequest budget before the briefing can be saved.
+      skipIngest: isCloudflareWorkers(),
     });
 
     if (result.articlesPublished > 0) {

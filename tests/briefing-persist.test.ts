@@ -60,4 +60,37 @@ describe("briefing persistence", () => {
       expect(a.clusterId).not.toBeNull();
     }
   });
+
+  it("regenerates a published briefing that has no articles (killed mid-save)", async () => {
+    const { db } = await import("../src/db");
+    const { briefings, generatedArticles } = await import("../src/db/schema");
+    const { and, eq } = await import("drizzle-orm");
+    const { getBerlinDateKey } = await import("../src/lib/timezone");
+
+    // The seed already creates a demo morning briefing for this day; replace it with an empty shell.
+    // Earlier articles would make the same stories count as "unchanged", so clear them too.
+    await db.delete(generatedArticles).where(eq(generatedArticles.userId, ownerId));
+    await db.delete(briefings).where(and(eq(briefings.userId, ownerId), eq(briefings.edition, "morning")));
+    const [shell] = await db
+      .insert(briefings)
+      .values({
+        userId: ownerId,
+        briefingDate: getBerlinDateKey(),
+        edition: "morning",
+        title: "leer",
+        introSummary: "5 kuratierte Entwicklungen",
+        totalReadingMinutes: 1,
+        status: "published",
+        isDemo: false,
+        publishedAt: new Date(),
+      })
+      .returning({ id: briefings.id });
+
+    const { runBriefingPipeline } = await import("../src/lib/pipeline/briefing");
+    const res = await runBriefingPipeline({ userId: ownerId, edition: "morning", skipIngest: true });
+    expect(res.articlesPublished).toBeGreaterThan(0);
+    expect(res.briefingId).not.toBe(shell.id);
+    const arts = await db.select().from(generatedArticles).where(eq(generatedArticles.briefingId, res.briefingId!));
+    expect(arts.length).toBe(res.articlesPublished);
+  });
 });
