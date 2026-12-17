@@ -8,6 +8,14 @@ import { isAllowedByRobots } from "./rss";
 const FAILED_EXTRACT_TTL_MS = 15 * 60_000;
 const failedExtractions = new Map<number, number>();
 
+const NAV_BOILERPLATE_RE =
+  /zum inhalt zur navigation|\bclose menu\b|sendungen programm podcasts|audio-archiv|menü öffnen|deutschlandradio deutschlandfunk kultur/i;
+
+/** True for cached text that is site navigation instead of article text (older extractor versions). */
+export function looksLikeNavBoilerplate(text: string): boolean {
+  return NAV_BOILERPLATE_RE.test(text);
+}
+
 function cleanPublisherBoilerplate(text: string): string {
   return text
     .replace(/\bvorlesen\b\s*/gi, "")
@@ -111,7 +119,8 @@ export async function extractArticleContent(
   // Return cached extraction if already substantial
   if (
     article.extractionMethod !== "rss" &&
-    article.extractedContent.length > 400
+    article.extractedContent.length > 400 &&
+    !looksLikeNavBoilerplate(article.extractedContent)
   ) {
     return article.extractedContent;
   }
