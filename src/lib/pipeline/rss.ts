@@ -92,7 +92,7 @@ export function parseFeedXml(xml: string): ParsedFeedItem[] {
     for (const raw of asArray(channel.item as Record<string, unknown>[])) {
       const title = sanitizePlainText(extractText(raw.title), 300);
       const link = extractText(raw.link).trim();
-      if (!title || !link) continue;
+      if (!title || !link || /^anzeige\s*:/i.test(title)) continue;
       const pubStr = extractText(raw.pubDate || raw["dc:date"]);
       const pubDate = pubStr ? new Date(pubStr) : null;
       const validDate =

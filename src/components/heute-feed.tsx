@@ -120,15 +120,27 @@ export function HeuteFeed({
   }, [articles, selectedCategory]);
 
   const filteredLiveItems = useMemo(() => {
+    const isAiItem = (item: LiveNewsCard) =>
+      /\b(ki|künstliche intelligenz|chatgpt|openai|gemini|claude|anthropic|llm|sprachmodell|deepmind|nvidia|ai)\b/i.test(
+        `${item.title} ${item.summary}`,
+      ) || /ki-/i.test(item.title);
+
     return liveItems.filter((item) => {
-      if (selectedCategory !== "alle" && item.categorySlug !== selectedCategory) {
-        return false;
+      if (selectedCategory !== "alle") {
+        const matchesCat =
+          item.categorySlug === selectedCategory ||
+          (selectedCategory === "ki-chatgpt" && isAiItem(item));
+        if (!matchesCat) return false;
       }
       if (isGuest && visitorLang !== "all" && item.language !== visitorLang) {
         return false;
       }
       if (isGuest && visitorTopics.length > 0) {
-        const slugMatch = visitorTopics.some((t) => t.slug === item.categorySlug);
+        const slugMatch = visitorTopics.some(
+          (t) =>
+            t.slug === item.categorySlug ||
+            (t.slug === "ki-chatgpt" && isAiItem(item)),
+        );
         const keywordMatch = visitorTopics.some((t) =>
           `${item.title} ${item.summary}`
             .toLowerCase()
