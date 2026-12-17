@@ -200,6 +200,8 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
 
     if (locked.length === 0) continue;
 
+    const startedAt = Date.now();
+    console.log(`[tageslage.scheduler] Job ${job.id} (${job.jobType}) gestartet`);
     try {
       const payload = job.payload as { userId?: number };
       const userId = payload.userId ?? (await ensureBootstrapOwner());
@@ -225,8 +227,12 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
         .where(eq(scheduledJobs.id, job.id));
 
       processed += 1;
+      console.log(
+        `[tageslage.scheduler] Job ${job.id} fertig in ${Date.now() - startedAt} ms`,
+      );
     } catch (err) {
       failed += 1;
+      console.error(`[tageslage.scheduler] Job ${job.id} fehlgeschlagen:`, err);
       const msg = err instanceof Error ? err.message : "Job-Fehler";
       const nextAttempts = job.attempts + 1;
       const exhausted = nextAttempts >= job.maxAttempts;
