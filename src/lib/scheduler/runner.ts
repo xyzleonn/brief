@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, lte, lt, or } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   notifications,
@@ -196,6 +196,20 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
       ),
     );
 
+  // rss_ingest and monitoring_check are periodic: a newer run does the same work,
+  // so an old pending one is dead weight. Without this, a backlog of them queues
+  // in front of the briefings (oldest first) and the briefing runs hours late.
+  const supersededCutoff = new Date(now.getTime() - 30 * 60_000);
+  await db
+    .delete(scheduledJobs)
+    .where(
+      and(
+        eq(scheduledJobs.status, "pending"),
+        inArray(scheduledJobs.jobType, ["rss_ingest", "monitoring_check"]),
+        lt(scheduledJobs.nextRunAt, supersededCutoff),
+      ),
+    );
+
   // Stay comfortably inside Cloudflare Workers' 50-subrequest Free tier limit per cron tick.
   const maxJobsPerTick = isCloudflareWorkers() ? 2 : 5;
 
@@ -218,7 +232,12 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
         ),
       ),
     )
-    .orderBy(asc(scheduledJobs.nextRunAt), asc(scheduledJobs.id))
+    // Briefings are what users wait for, so they go first; the rest by age.
+    .orderBy(
+      sql`case when ${scheduledJobs.jobType} in ('morning_briefing', 'evening_briefing') then 0 else 1 end`,
+      asc(scheduledJobs.nextRunAt),
+      asc(scheduledJobs.id),
+    )
     .limit(maxJobsPerTick);
 
   let processed = 0;

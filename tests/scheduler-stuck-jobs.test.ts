@@ -37,7 +37,7 @@ describe("scheduler with a job that kills its worker", () => {
         jobType: "rss_ingest",
         idempotencyKey: "waiting-job",
         payload: {},
-        nextRunAt: longAgo,
+        nextRunAt: new Date(Date.now() - 5 * 60_000),
       })
       .returning({ id: scheduledJobs.id });
 
@@ -49,5 +49,38 @@ describe("scheduler with a job that kills its worker", () => {
     expect(stuckAfter.status).toBe("failed");
     expect(stuckAfter.lastError).toContain("Abgebrochen");
     expect(waitingAfter.status).toBe("completed");
+  });
+});
+
+describe("scheduler backlog", () => {
+  it("drops outdated periodic jobs and runs briefings before older work", async () => {
+    const { db } = await import("../src/db");
+    const { scheduledJobs } = await import("../src/db/schema");
+    const { inArray } = await import("drizzle-orm");
+
+    const ago = (min: number) => new Date(Date.now() - min * 60_000);
+    const rows = await db
+      .insert(scheduledJobs)
+      .values([
+        { jobType: "rss_ingest", idempotencyKey: "old-rss", payload: {}, nextRunAt: ago(240) },
+        { jobType: "monitoring_check", idempotencyKey: "old-mon", payload: {}, nextRunAt: ago(200) },
+        { jobType: "rss_ingest", idempotencyKey: "fresh-rss-a", payload: {}, nextRunAt: ago(10) },
+        { jobType: "rss_ingest", idempotencyKey: "fresh-rss-b", payload: {}, nextRunAt: ago(9) },
+        { jobType: "evening_briefing", idempotencyKey: "evening-late", payload: {}, nextRunAt: ago(1) },
+      ])
+      .returning({ id: scheduledJobs.id });
+
+    const { tickScheduler } = await import("../src/lib/scheduler/runner");
+    await tickScheduler("test");
+
+    const all = await db
+      .select()
+      .from(scheduledJobs)
+      .where(inArray(scheduledJobs.id, rows.map((r) => r.id)));
+    const byKey = new Map(all.map((j) => [j.idempotencyKey, j]));
+    expect(byKey.has("old-rss")).toBe(false);
+    expect(byKey.has("old-mon")).toBe(false);
+    expect(byKey.get("evening-late")?.status).toBe("completed");
+    expect(byKey.get("fresh-rss-a")?.status).toBe("completed");
   });
 });
