@@ -6,7 +6,8 @@ import { users } from "@/db/schema";
 import { ensureBootstrapOwner } from "@/db/seed";
 import { verifyPassword } from "@/lib/auth/crypto";
 import { createUserSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rate-limit";
+import { checkRateLimitPersistent } from "@/lib/security/rate-limit";
+import { getClientIp } from "@/lib/security/client-ip";
 
 const LoginSchema = z.object({
   email: z.string().email(),
@@ -14,8 +15,8 @@ const LoginSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const ip = request.headers.get("x-forwarded-for") || "local";
-  const rl = checkRateLimit(`login:${ip}`, 15, 60_000);
+  const ip = getClientIp(request);
+  const rl = await checkRateLimitPersistent(`login:${ip}`, 15, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Zu viele Anmeldeversuche. Bitte kurz warten." },
@@ -39,7 +40,10 @@ export async function POST(request: Request) {
     .where(eq(users.email, parsed.data.email.toLowerCase()))
     .limit(1);
 
-  if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
+  const valid = user
+    ? await verifyPassword(parsed.data.password, user.passwordHash)
+    : false;
+  if (!user || !valid) {
     return NextResponse.json(
       { error: "Anmeldedaten ungültig." },
       { status: 401 },

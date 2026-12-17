@@ -6,15 +6,16 @@ import { users } from "@/db/schema";
 import { ensureBootstrapOwner } from "@/db/seed";
 import { createUserSession } from "@/lib/auth/session";
 import { hashSyncToken, isValidSyncToken } from "@/lib/auth/token";
-import { checkRateLimit } from "@/lib/security/rate-limit";
+import { checkRateLimitPersistent } from "@/lib/security/rate-limit";
+import { getClientIp } from "@/lib/security/client-ip";
 
 const TokenLoginSchema = z.object({
   token: z.string().min(10).max(80),
 });
 
 export async function POST(request: Request) {
-  const ip = request.headers.get("x-forwarded-for") || "local";
-  const rl = checkRateLimit(`token-login:${ip}`, 20, 60_000);
+  const ip = getClientIp(request);
+  const rl = await checkRateLimitPersistent(`token-login:${ip}`, 20, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Zu viele Anmeldeversuche. Bitte kurz warten." },

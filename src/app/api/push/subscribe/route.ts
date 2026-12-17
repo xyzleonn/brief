@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { pushSubscriptions, userPreferences } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth/session";
+import { assertSafeExternalUrl } from "@/lib/security/ssrf";
 
 const SubSchema = z.object({
   endpoint: z.string().url(),
@@ -23,6 +24,13 @@ export async function POST(request: Request) {
   const parsed = SubSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Ungültige Push-Daten." }, { status: 400 });
+  }
+
+  try {
+    const endpoint = await assertSafeExternalUrl(parsed.data.endpoint);
+    if (endpoint.protocol !== "https:") throw new Error("https required");
+  } catch {
+    return NextResponse.json({ error: "Ungültiger Push-Endpunkt." }, { status: 400 });
   }
 
   await db

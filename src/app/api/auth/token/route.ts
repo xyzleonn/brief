@@ -10,7 +10,8 @@ import {
 } from "@/db/seed";
 import { createUserSession, getSessionUser } from "@/lib/auth/session";
 import { generateSyncToken, hashSyncToken } from "@/lib/auth/token";
-import { checkRateLimit } from "@/lib/security/rate-limit";
+import { checkRateLimitPersistent } from "@/lib/security/rate-limit";
+import { getClientIp } from "@/lib/security/client-ip";
 import { slugify } from "@/lib/utils";
 
 const CreateTokenSchema = z.object({
@@ -27,8 +28,8 @@ const CreateTokenSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const ip = request.headers.get("x-forwarded-for") || "local";
-  const rl = checkRateLimit(`token-create:${ip}`, 15, 60_000);
+  const ip = getClientIp(request);
+  const rl = await checkRateLimitPersistent(`token-create:${ip}`, 15, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Zu viele Anfragen. Bitte kurz warten." },
