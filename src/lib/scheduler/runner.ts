@@ -1,6 +1,6 @@
-import { and, eq, isNull, lte, lt, or } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lte, lt, or } from "drizzle-orm";
 import { db } from "@/db";
-import { scheduledJobs, userPreferences, users } from "@/db/schema";
+import { rateLimits, scheduledJobs, sessions, userPreferences, users } from "@/db/schema";
 import { ensureBootstrapOwner } from "@/db/seed";
 import { runBriefingPipeline } from "@/lib/pipeline/briefing";
 import { runMonitoringChecks } from "@/lib/pipeline/monitoring";
@@ -11,11 +11,32 @@ import {
   getBerlinParts,
 } from "@/lib/timezone";
 
+export const ACTIVE_USER_WINDOW_DAYS = 14;
+
 export async function enqueueDueJobs(now: Date = new Date()): Promise<void> {
   await ensureBootstrapOwner();
-  const allUsers = await db.select({ id: users.id }).from(users);
+  // Briefings and monitoring cost LLM budget, so only owners and recently active
+  // accounts get them. Token accounts that nobody opens stop generating cost.
+  const activeSince = new Date(now.getTime() - ACTIVE_USER_WINDOW_DAYS * 24 * 3600_000);
+  const allUsers = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(or(eq(users.role, "owner"), gte(users.lastSeenAt, activeSince)));
   const parts = getBerlinParts(now);
   const dateKey = getBerlinDateKey(now);
+
+  // RSS discovery is global (shared sources), so enqueue exactly one job per 15 minutes.
+  const quarter = Math.floor(parts.minute / 15);
+  const quarterKey = `${dateKey}-${String(parts.hour).padStart(2, "0")}-q${quarter}`;
+  await db
+    .insert(scheduledJobs)
+    .values({
+      jobType: "rss_ingest",
+      idempotencyKey: `rss:${quarterKey}`,
+      payload: {},
+      nextRunAt: now,
+    })
+    .onConflictDoNothing({ target: scheduledJobs.idempotencyKey });
 
   for (const user of allUsers) {
     const [prefs] = await db
@@ -68,19 +89,6 @@ export async function enqueueDueJobs(now: Date = new Date()): Promise<void> {
         .onConflictDoNothing({ target: scheduledJobs.idempotencyKey });
     }
 
-    // 15-minute 24/7 RSS discovery job
-    const quarter = Math.floor(parts.minute / 15);
-    const quarterKey = `${dateKey}-${String(parts.hour).padStart(2, "0")}-q${quarter}`;
-    await db
-      .insert(scheduledJobs)
-      .values({
-        jobType: "rss_ingest",
-        idempotencyKey: `rss:${quarterKey}`,
-        payload: { userId: user.id },
-        nextRunAt: now,
-      })
-      .onConflictDoNothing({ target: scheduledJobs.idempotencyKey });
-
     // Hourly monitoring check key
     const hourKey = `${dateKey}-${String(parts.hour).padStart(2, "0")}`;
     await db
@@ -95,12 +103,33 @@ export async function enqueueDueJobs(now: Date = new Date()): Promise<void> {
   }
 }
 
+/** Removes expired sessions and finished jobs older than 14 days. */
+export async function cleanupExpiredData(now: Date = new Date()): Promise<void> {
+  const cutoff = new Date(now.getTime() - 14 * 24 * 3600_000);
+  await db.delete(sessions).where(lt(sessions.expiresAt, now));
+  await db.delete(rateLimits).where(lt(rateLimits.resetAt, now));
+  await db
+    .delete(scheduledJobs)
+    .where(
+      and(
+        inArray(scheduledJobs.status, ["completed", "failed"]),
+        lt(scheduledJobs.createdAt, cutoff),
+      ),
+    );
+}
+
 export async function tickScheduler(workerId = "web-cron"): Promise<{
   processed: number;
   failed: number;
 }> {
   const now = new Date();
   await enqueueDueJobs(now);
+  if (now.getUTCMinutes() < 15) {
+    // Roughly once per hour, independent of how often ticks arrive.
+    await cleanupExpiredData(now).catch((err) =>
+      console.error("[tageslage.scheduler] Cleanup fehlgeschlagen:", err),
+    );
+  }
 
   const staleLockCutoff = new Date(now.getTime() - 10 * 60_000);
   const dueJobs = await db
@@ -136,7 +165,19 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
         lockedBy: workerId,
         attempts: job.attempts + 1,
       })
-      .where(eq(scheduledJobs.id, job.id))
+      .where(
+        and(
+          eq(scheduledJobs.id, job.id),
+          // Atomic claim: only succeeds while the job is still unclaimed or its lock is stale.
+          or(
+            eq(scheduledJobs.status, "pending"),
+            and(
+              eq(scheduledJobs.status, "running"),
+              lt(scheduledJobs.lockedAt, staleLockCutoff),
+            ),
+          ),
+        ),
+      )
       .returning();
 
     if (locked.length === 0) continue;

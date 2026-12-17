@@ -7,7 +7,7 @@
   --bg-subtle: light-dark(#f4f4f5, #18181b);
   --text-primary: light-dark(#111111, #f4f4f5);
   --text-secondary: light-dark(#52525b, #a1a1aa);
-  --text-muted: light-dark(#71717a, #71717a);
+  --text-muted: light-dark(#63636b, #8e8e98); /* >= 4.5:1 on all surfaces */
   --border-hairline: light-dark(#e4e4e7, #27272a);
   --accent-ink: light-dark(#111111, #f4f4f5);
   --accent-ink-fg: light-dark(#fafafa, #09090b);
@@ -76,4 +76,41 @@ dialog::backdrop {
 }
 .pt-safe {
   padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Keyboard focus: visible, high-contrast, only for keyboard users */
+:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Skip link: first focusable element on every page */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.5rem;
+  background: var(--accent-ink);
+  color: var(--accent-ink-fg);
+  font-size: 0.875rem;
+  font-weight: 500;
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+/* Respect the OS setting: no decorative motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

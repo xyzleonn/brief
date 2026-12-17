@@ -57,12 +57,22 @@ function isPrivateIp(ip: string): boolean {
       normalized === "::" ||
       normalized.startsWith("fc") ||
       normalized.startsWith("fd") ||
-      normalized.startsWith("fe80:")
+      /^fe[89ab]/.test(normalized) || // fe80::/10 link-local and fec0::/10 site-local
+      /^fe[cdef]/.test(normalized) ||
+      normalized.startsWith("64:ff9b:") || // NAT64
+      normalized.startsWith("2001:db8:") // documentation
     ) {
       return true;
     }
     if (normalized.startsWith("::ffff:")) {
-      return isPrivateIpv4(normalized.slice(7));
+      const rest = normalized.slice(7);
+      if (net.isIPv4(rest)) return isPrivateIpv4(rest);
+      // Hex form, e.g. ::ffff:7f00:1
+      const m = rest.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (!m) return true;
+      const hi = parseInt(m[1], 16);
+      const lo = parseInt(m[2], 16);
+      return isPrivateIpv4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
     }
     return false;
   }

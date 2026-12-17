@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -23,35 +23,43 @@ function applyColorScheme(mode: ThemeMode) {
   }
 }
 
-export function ThemeToggle({ compact = false }: { compact?: boolean }) {
-  const [mode, setMode] = useState<ThemeMode>("system");
+const listeners = new Set<() => void>();
 
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem("color-scheme");
-      if (stored === "light" || stored === "dark") {
-        setMode(stored);
-      }
-    } catch {
-      // Ignore
+function readStoredMode(): ThemeMode {
+  try {
+    const stored = localStorage.getItem("color-scheme");
+    if (stored === "light" || stored === "dark") return stored;
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+  return "system";
+}
+
+function subscribe(onChange: () => void) {
+  listeners.add(onChange);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === "color-scheme") {
+      applyColorScheme(readStoredMode());
+      onChange();
     }
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === "color-scheme") {
-        const next =
-          e.newValue === "light" || e.newValue === "dark"
-            ? e.newValue
-            : "system";
-        setMode(next);
-        applyColorScheme(next);
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function ThemeToggle({ compact = false }: { compact?: boolean }) {
+  const mode = useSyncExternalStore<ThemeMode>(
+    subscribe,
+    readStoredMode,
+    () => "system",
+  );
 
   const selectMode = (next: ThemeMode) => {
-    setMode(next);
     applyColorScheme(next);
+    listeners.forEach((l) => l());
   };
 
   if (compact) {

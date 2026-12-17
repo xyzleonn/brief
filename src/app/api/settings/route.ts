@@ -68,6 +68,22 @@ const UpdateSettingsSchema = z.object({
   toggleSourceId: z.number().int().optional(),
 });
 
+async function isSafeUrl(raw: string): Promise<boolean> {
+  try {
+    await assertSafeExternalUrl(raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function badUrl(label: string) {
+  return NextResponse.json(
+    { error: `${label} ist ungültig oder nicht erlaubt.` },
+    { status: 400 },
+  );
+}
+
 export async function PATCH(request: Request) {
   const user = await getSessionUser();
   if (!user) {
@@ -125,7 +141,7 @@ export async function PATCH(request: Request) {
     if (data.byokKeys.openaiCompatibleBaseUrl !== undefined) {
       const u = data.byokKeys.openaiCompatibleBaseUrl.trim();
       if (u) {
-        await assertSafeExternalUrl(u);
+        if (!(await isSafeUrl(u))) return badUrl("Basis-URL");
         current.openaiCompatibleBaseUrl = u;
       } else {
         delete current.openaiCompatibleBaseUrl;
@@ -134,6 +150,8 @@ export async function PATCH(request: Request) {
     if (data.byokKeys.ollamaBaseUrl !== undefined) {
       const u = data.byokKeys.ollamaBaseUrl.trim();
       if (u) {
+        // Only the owner may point Ollama at a private/local address.
+        if (user.role !== "owner" && !(await isSafeUrl(u))) return badUrl("Ollama-URL");
         current.ollamaBaseUrl = u;
       } else {
         delete current.ollamaBaseUrl;
@@ -163,7 +181,13 @@ export async function PATCH(request: Request) {
     }
   }
 
+  if ((data.newSource || data.toggleSourceId) && user.role !== "owner") {
+    // The sources table is shared by all users, so only the owner may change it.
+    return NextResponse.json({ error: "Keine Berechtigung." }, { status: 403 });
+  }
+
   if (data.newSource) {
+    if (!(await isSafeUrl(data.newSource.feedUrl))) return badUrl("Feed-URL");
     const safeUrl = await assertSafeExternalUrl(data.newSource.feedUrl);
     await db
       .insert(sources)

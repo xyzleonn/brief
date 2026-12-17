@@ -1,12 +1,12 @@
 import crypto from "node:crypto";
+import { requireSecret } from "./secrets";
 
 const ALGO = "aes-256-gcm";
 
 function getEncryptionKey(): Buffer {
   const raw =
     process.env.ENCRYPTION_KEY ||
-    process.env.SESSION_SECRET ||
-    "brief-local-dev-secret-key-material";
+    requireSecret("SESSION_SECRET", "brief-local-dev-secret-key-material");
   return crypto.createHash("sha256").update(raw).digest();
 }
 

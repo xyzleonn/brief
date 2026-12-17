@@ -248,7 +248,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
       </header>
 
       {notice && (
-        <div className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-primary)]">
+        <div role="status" className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-primary)]">
           {notice}
         </div>
       )}

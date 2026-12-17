@@ -1,15 +1,26 @@
 import crypto from "node:crypto";
+import { promisify } from "node:util";
+import { requireSecret } from "@/lib/security/secrets";
 
-export function hashPassword(password: string): string {
+const scrypt = promisify(crypto.scrypt) as (
+  password: string,
+  salt: string,
+  keylen: number,
+) => Promise<Buffer>;
+
+export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  const derived = (await scrypt(password, salt, 64)).toString("hex");
   return `${salt}:${derived}`;
 }
 
-export function verifyPassword(password: string, storedHash: string): boolean {
+export async function verifyPassword(
+  password: string,
+  storedHash: string,
+): Promise<boolean> {
   const [salt, key] = storedHash.split(":");
   if (!salt || !key) return false;
-  const derived = crypto.scryptSync(password, salt, 64);
+  const derived = await scrypt(password, salt, 64);
   const keyBuf = Buffer.from(key, "hex");
   if (derived.length !== keyBuf.length) return false;
   return crypto.timingSafeEqual(derived, keyBuf);
@@ -20,6 +31,6 @@ export function generateSessionToken(): string {
 }
 
 export function hashSessionToken(token: string): string {
-  const secret = process.env.SESSION_SECRET || "brief-local-dev-secret";
+  const secret = requireSecret("SESSION_SECRET", "brief-local-dev-secret");
   return crypto.createHmac("sha256", secret).update(token).digest("hex");
 }

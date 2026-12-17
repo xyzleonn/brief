@@ -49,6 +49,15 @@ export function AppShell({
   const router = useRouter();
   const [moreOpen, setMoreOpen] = useState(false);
 
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [moreOpen]);
+
   // Support one-click KinoVault-style ?token=tl_... login links
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -100,6 +109,7 @@ export function AppShell({
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={cn(
                     "flex items-center justify-between rounded-lg px-2.5 py-2 text-[14px] font-medium transition-colors",
                     active
@@ -172,7 +182,7 @@ export function AppShell({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 pb-24 md:pb-14">
+      <main id="main-content" tabIndex={-1} className="flex-1 pb-24 outline-none md:pb-14">
         <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 md:px-10 md:py-10">
           {children}
         </div>
@@ -185,6 +195,9 @@ export function AppShell({
           onClick={() => setMoreOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Weitere Bereiche"
             className="pb-safe w-full rounded-t-xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
             onClick={(e) => e.stopPropagation()}
           >
@@ -256,6 +269,7 @@ export function AppShell({
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={active ? "page" : undefined}
                 className={cn(
                   "flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors",
                   active
@@ -271,6 +285,8 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setMoreOpen(true)}
+            aria-haspopup="dialog"
+            aria-expanded={moreOpen}
             className={cn(
               "flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors",
               isActive("/lesezeichen") || isActive("/einstellungen")

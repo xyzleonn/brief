@@ -99,6 +99,8 @@ export function HeuteFeed({
       const raw = localStorage.getItem("tageslage_visitor_topics");
       if (raw) {
         const parsed = JSON.parse(raw) as Array<{ slug: string; name: string }>;
+        // localStorage is only readable after hydration, so this must run in an effect.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         if (Array.isArray(parsed)) setVisitorTopics(parsed);
       }
       const lang = localStorage.getItem("tageslage_visitor_lang");
@@ -113,7 +115,10 @@ export function HeuteFeed({
   const activeBriefing =
     view === "morning" ? morningBriefing : view === "evening" ? eveningBriefing : null;
 
-  const articles = activeBriefing?.articles ?? [];
+  const articles = useMemo(
+    () => activeBriefing?.articles ?? [],
+    [activeBriefing],
+  );
   const filteredArticles = useMemo(() => {
     if (selectedCategory === "alle") return articles;
     return articles.filter((a) => a.categorySlug === selectedCategory);
@@ -286,6 +291,7 @@ export function HeuteFeed({
             type="button"
             onClick={handleRefresh}
             disabled={refreshing}
+            aria-busy={refreshing}
             className="inline-flex items-center gap-1.5 self-start rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50"
           >
             <RefreshCw
@@ -298,7 +304,7 @@ export function HeuteFeed({
         </div>
 
         {genError && (
-          <p className="text-xs text-[var(--status-alert)]">{genError}</p>
+          <p role="alert" className="text-xs text-[var(--status-alert)]">{genError}</p>
         )}
 
         {/* Visitor Onboarding / Sync Banner */}

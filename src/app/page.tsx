@@ -33,41 +33,52 @@ export default async function HeutePage() {
   const shell = await getShellContext();
   const effectiveUserId = shell.effectiveUserId;
 
-  const [prefs] = await db
-    .select()
-    .from(userPreferences)
-    .where(eq(userPreferences.userId, effectiveUserId))
-    .limit(1);
+  const todayKey = getBerlinDateKey();
 
-  const userInterests = await db
-    .select()
-    .from(interests)
-    .where(
-      and(
-        eq(interests.userId, effectiveUserId),
-        eq(interests.enabled, true),
+  // These four reads are independent, so run them concurrently to cut TTFB.
+  const [[prefs], userInterests, rawRows, todayBriefings] = await Promise.all([
+    db
+      .select()
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, effectiveUserId))
+      .limit(1),
+    db
+      .select()
+      .from(interests)
+      .where(
+        and(
+          eq(interests.userId, effectiveUserId),
+          eq(interests.enabled, true),
+        ),
+      )
+      .orderBy(asc(interests.sortOrder)),
+    db
+      .select({
+        id: rawArticles.id,
+        title: rawArticles.title,
+        summarySnippet: rawArticles.summarySnippet,
+        canonicalUrl: rawArticles.canonicalUrl,
+        publishedAt: rawArticles.publishedAt,
+        language: rawArticles.language,
+        sourceName: sources.name,
+        categorySlug: sources.categorySlug,
+      })
+      .from(rawArticles)
+      .leftJoin(sources, eq(rawArticles.sourceId, sources.id))
+      .orderBy(desc(rawArticles.publishedAt), desc(rawArticles.fetchedAt))
+      .limit(45),
+    db
+      .select()
+      .from(briefings)
+      .where(
+        and(
+          eq(briefings.userId, effectiveUserId),
+          eq(briefings.briefingDate, todayKey),
+        ),
       ),
-    )
-    .orderBy(asc(interests.sortOrder));
+  ]);
 
   const catNameMap = new Map(userInterests.map((c) => [c.slug, c.name]));
-
-  // Load 24/7 Live News Stream from rawArticles (populated by Cron / Jetzt aktualisieren)
-  const rawRows = await db
-    .select({
-      id: rawArticles.id,
-      title: rawArticles.title,
-      summarySnippet: rawArticles.summarySnippet,
-      canonicalUrl: rawArticles.canonicalUrl,
-      publishedAt: rawArticles.publishedAt,
-      language: rawArticles.language,
-      sourceName: sources.name,
-      categorySlug: sources.categorySlug,
-    })
-    .from(rawArticles)
-    .leftJoin(sources, eq(rawArticles.sourceId, sources.id))
-    .orderBy(desc(rawArticles.publishedAt), desc(rawArticles.fetchedAt))
-    .limit(45);
 
   const liveItems: LiveNewsCard[] = rawRows.map((r) => {
     const pub = r.publishedAt ?? new Date();
@@ -85,18 +96,6 @@ export default async function HeutePage() {
       publishedAtMs: pub.getTime(),
     };
   });
-
-  // Load Morning / Evening briefings
-  const todayKey = getBerlinDateKey();
-  const todayBriefings = await db
-    .select()
-    .from(briefings)
-    .where(
-      and(
-        eq(briefings.userId, effectiveUserId),
-        eq(briefings.briefingDate, todayKey),
-      ),
-    );
 
   const latestBriefings =
     todayBriefings.length > 0

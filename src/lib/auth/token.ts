@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { requireSecret } from "@/lib/security/secrets";
 
 const TOKEN_REGEX = /^tl_[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}$/i;
 
@@ -13,6 +14,6 @@ export function isValidSyncToken(token: string): boolean {
 
 export function hashSyncToken(token: string): string {
   const normalized = token.trim().toLowerCase();
-  const secret = process.env.SESSION_SECRET || "tageslage-token-salt";
+  const secret = requireSecret("SESSION_SECRET", "tageslage-token-salt");
   return crypto.createHmac("sha256", secret).update(normalized).digest("hex");
 }

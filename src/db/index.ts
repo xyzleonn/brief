@@ -53,9 +53,13 @@ async function createLocalPgliteDb(): Promise<DbInstance> {
       import("@electric-sql/pglite"),
       import("drizzle-orm/pglite"),
     ]);
-  const dataDir = path.join(process.cwd(), ".data", "pglite");
-  fs.mkdirSync(dataDir, { recursive: true });
-  const pglite = globalForDb.__briefPglite ?? new PGlite(dataDir);
+  // PGLITE_DIR=memory:// gives an isolated in-memory database (used by the test suite).
+  const configured = process.env.PGLITE_DIR;
+  const inMemory = configured === "memory://";
+  const dataDir = configured && !inMemory ? configured : path.join(process.cwd(), ".data", "pglite");
+  if (!inMemory) fs.mkdirSync(dataDir, { recursive: true });
+  const pglite =
+    globalForDb.__briefPglite ?? (inMemory ? new PGlite() : new PGlite(dataDir));
   globalForDb.__briefPglite = pglite as unknown as {
     exec: (sql: string) => Promise<unknown>;
   };
@@ -119,6 +123,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_hash TEXT UNIQUE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE TABLE IF NOT EXISTS sessions (
   id SERIAL PRIMARY KEY,
@@ -128,6 +133,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at);
 
 CREATE TABLE IF NOT EXISTS user_preferences (
   id SERIAL PRIMARY KEY,
@@ -178,6 +184,8 @@ CREATE TABLE IF NOT EXISTS sources (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS sources_category_idx ON sources(category_slug);
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS etag TEXT;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS last_modified TEXT;
 
 CREATE TABLE IF NOT EXISTS raw_articles (
   id SERIAL PRIMARY KEY,
@@ -398,6 +406,12 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS ai_usage_logs_created_idx ON ai_usage_logs(created_at);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  reset_at TIMESTAMPTZ NOT NULL
+);
 `;
 
 export async function ensureDatabaseSchema(): Promise<void> {
@@ -428,10 +442,11 @@ export async function ensureDatabaseSchema(): Promise<void> {
     const instance = createRemoteDb(databaseUrl);
     globalForDb.__briefDb = instance;
 
-    // Fast path: if users table + token_hash already exist, skip full DDL bootstrap
+    // Fast path: skip the DDL bootstrap only when the newest schema additions exist.
+    // A missing column or table makes this probe fail and triggers the idempotent bootstrap.
     try {
       await instance.execute(
-        "SELECT id, token_hash FROM users LIMIT 1",
+        "SELECT (SELECT last_seen_at FROM users LIMIT 1) AS a, (SELECT etag FROM sources LIMIT 1) AS b, (SELECT count(*) FROM rate_limits) AS c",
       );
       globalForDb.__briefSchemaReady = true;
       return;

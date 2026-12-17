@@ -19,7 +19,7 @@ export async function sendPushToUser(
   const webpush = (await import("web-push")).default;
 
   webpush.setVapidDetails(
-    process.env.VAPID_SUBJECT || "mailto:admin@brief.local",
+    process.env.VAPID_SUBJECT || "mailto:admin@tageslage.local",
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
     process.env.VAPID_PRIVATE_KEY!,
   );

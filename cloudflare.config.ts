@@ -1,8 +1,10 @@
 import { bindings, defineConfig, defineWorker, triggers } from "cf/config";
 
-export default defineConfig({
+// `--env staging` (pnpm deploy:staging) deploys a separate worker with its own
+// secrets and database. Production keeps the historical name "brief".
+export default defineConfig(({ mode }) => ({
   worker: defineWorker({
-    name: "brief",
+    name: mode === "staging" ? "brief-staging" : "brief",
     entrypoint: "./src/cloudflare-worker.ts",
     compatibilityDate: "2026-12-17",
     compatibilityFlags: ["nodejs_compat", "nodejs_compat_populate_process_env"],
@@ -10,10 +12,10 @@ export default defineConfig({
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",
-      runWorkerFirst: ["/*", "!/_next/static/*", "!/*/_next/static/*"],
+      runWorkerFirst: ["/*", "!/_next/static/*", "!/*/_next/static/*", "!/icons/*", "!/offline.html"],
     },
     env: {
       ASSETS: bindings.assets(),
     },
   }),
-});
+}));

@@ -27,7 +27,8 @@ export async function isAllowedByRobots(urlStr: string): Promise<boolean> {
       const robotsUrl = `${origin}/robots.txt`;
       await assertSafeExternalUrl(robotsUrl);
       const res = await fetch(robotsUrl, {
-        headers: { "User-Agent": "brief-news-bot/1.0 (+personal-reader)" },
+        headers: { "User-Agent": FEED_USER_AGENT },
+        redirect: "manual",
         signal: AbortSignal.timeout(4000),
       });
       if (res.ok) {
@@ -54,6 +55,101 @@ export async function isAllowedByRobots(urlStr: string): Promise<boolean> {
   } catch {
     return true;
   }
+}
+
+const MAX_FEED_BYTES = 2 * 1024 * 1024;
+const MAX_REDIRECTS = 3;
+const FEED_CONCURRENCY = 4;
+const FEED_USER_AGENT = "tageslage-news-bot/1.0 (+personal-reader)";
+
+/**
+ * Fetches a feed with manual redirect handling (each hop is SSRF-checked) and a hard
+ * size cap, so a hostile or broken feed cannot exhaust memory.
+ */
+interface FeedFetchResult {
+  notModified: boolean;
+  text: string;
+  etag: string | null;
+  lastModified: string | null;
+}
+
+async function fetchFeedText(
+  feedUrl: string,
+  validators: { etag?: string | null; lastModified?: string | null } = {},
+): Promise<FeedFetchResult> {
+  let current = feedUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    await assertSafeExternalUrl(current);
+    const res = await fetch(current, {
+      headers: {
+        "User-Agent": FEED_USER_AGENT,
+        Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
+        ...(validators.etag ? { "If-None-Match": validators.etag } : {}),
+        ...(validators.lastModified
+          ? { "If-Modified-Since": validators.lastModified }
+          : {}),
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (res.status === 304) {
+      return { notModified: true, text: "", etag: validators.etag ?? null, lastModified: validators.lastModified ?? null };
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) throw new Error(`HTTP ${res.status} ohne Location`);
+      current = new URL(location, current).toString();
+      continue;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const declared = Number(res.headers.get("content-length") ?? 0);
+    if (declared > MAX_FEED_BYTES) throw new Error("Feed zu groß");
+    const etag = res.headers.get("etag");
+    const lastModified = res.headers.get("last-modified");
+    if (!res.body) {
+      return { notModified: false, text: await res.text(), etag, lastModified };
+    }
+
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_FEED_BYTES) {
+        await reader.cancel();
+        throw new Error("Feed zu groß");
+      }
+      chunks.push(value);
+    }
+    return {
+      notModified: false,
+      text: new TextDecoder().decode(Buffer.concat(chunks)),
+      etag,
+      lastModified,
+    };
+  }
+  throw new Error("Zu viele Weiterleitungen");
+}
+
+/** Exponential backoff for sources that keep failing (0 = fetch now). */
+export function sourceBackoffMs(errorCount: number): number {
+  if (errorCount < 3) return 0;
+  return Math.min(24 * 3600_000, 15 * 60_000 * 2 ** (errorCount - 3));
+}
+
+async function runPool<T>(items: T[], size: number, worker: (item: T) => Promise<void>) {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await worker(item);
+    }
+  });
+  await Promise.all(runners);
 }
 
 interface ParsedFeedItem {
@@ -170,32 +266,56 @@ export async function ingestRssSources(limitPerSource = 12): Promise<{
   let deduplicated = 0;
   let errors = 0;
 
-  for (const src of activeSources) {
+  const hostChecks = new Map<string, Promise<boolean>>();
+  const isSafeItemUrl = (link: string): Promise<boolean> => {
+    let host: string;
     try {
-      await assertSafeExternalUrl(src.feedUrl);
+      host = new URL(link).host;
+    } catch {
+      return Promise.resolve(false);
+    }
+    let check = hostChecks.get(host);
+    if (!check) {
+      check = assertSafeExternalUrl(link).then(
+        () => true,
+        () => false,
+      );
+      hostChecks.set(host, check);
+    }
+    return check;
+  };
+
+  const processSource = async (src: (typeof activeSources)[number]) => {
+    const backoff = sourceBackoffMs(src.errorCount);
+    if (
+      backoff > 0 &&
+      src.lastFetchedAt &&
+      Date.now() - src.lastFetchedAt.getTime() < backoff
+    ) {
+      return;
+    }
+    try {
       if (src.respectRobots) {
         const allowed = await isAllowedByRobots(src.feedUrl);
-        if (!allowed) continue;
+        if (!allowed) return;
       }
 
-      const res = await fetch(src.feedUrl, {
-        headers: {
-          "User-Agent": "brief-news-bot/1.0 (+personal-reader)",
-          Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
-        },
-        signal: AbortSignal.timeout(8000),
+      const feed = await fetchFeedText(src.feedUrl, {
+        etag: src.etag,
+        lastModified: src.lastModified,
       });
-
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      if (feed.notModified) {
+        await db
+          .update(sources)
+          .set({ lastFetchedAt: new Date(), lastError: null, errorCount: 0 })
+          .where(eq(sources.id, src.id));
+        return;
       }
-
-      const xml = await res.text();
-      const parsedItems = parseFeedXml(xml).slice(0, limitPerSource);
+      const parsedItems = parseFeedXml(feed.text).slice(0, limitPerSource);
 
       for (const item of parsedItems) {
         try {
-          await assertSafeExternalUrl(item.link);
+          if (!(await isSafeItemUrl(item.link))) continue;
           const canonicalUrl = normalizeUrl(item.link);
           const urlHash = hashUrl(canonicalUrl);
           const contentHash = crypto
@@ -238,6 +358,8 @@ export async function ingestRssSources(limitPerSource = 12): Promise<{
           lastFetchedAt: new Date(),
           lastError: null,
           errorCount: 0,
+          etag: feed.etag,
+          lastModified: feed.lastModified,
         })
         .where(eq(sources.id, src.id));
     } catch (err) {
@@ -252,7 +374,9 @@ export async function ingestRssSources(limitPerSource = 12): Promise<{
         })
         .where(eq(sources.id, src.id));
     }
-  }
+  };
+
+  await runPool(activeSources, FEED_CONCURRENCY, processSource);
 
   return { discovered, deduplicated, errors };
 }

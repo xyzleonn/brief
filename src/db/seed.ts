@@ -14,7 +14,6 @@ import {
   users,
 } from "./schema";
 import { getBerlinDateKey } from "@/lib/timezone";
-import { hashPassword } from "@/lib/auth/crypto";
 
 export const DEFAULT_CATEGORIES = [
   {
@@ -358,7 +357,7 @@ export async function seedDemoBriefingIfEmpty(userId: number): Promise<void> {
 
   const demoArticles = [
     {
-      slug: `demo-ki-modellarchitekturen-${dateKey}`,
+      slug: `demo-ki-modellarchitekturen-${dateKey}-u${userId}`,
       headline:
         "Vorschau: Offene KI-Schnittstellen und lokale Modelle gewinnen im Produktiveinsatz an Bedeutung",
       categorySlug: "ki-chatgpt",
@@ -397,7 +396,7 @@ export async function seedDemoBriefingIfEmpty(userId: number): Promise<void> {
       ],
     },
     {
-      slug: `demo-nrw-digitalisierung-${dateKey}`,
+      slug: `demo-nrw-digitalisierung-${dateKey}-u${userId}`,
       headline:
         "Vorschau: Quellenprüfung und Föderalismus-Monitoring in Deutschland & NRW",
       categorySlug: "deutschland-nrw",

@@ -61,6 +61,7 @@ export async function getSessionUser(): Promise<AuthUser | null> {
         email: users.email,
         name: users.name,
         role: users.role,
+        lastSeenAt: users.lastSeenAt,
       })
       .from(sessions)
       .innerJoin(users, eq(sessions.userId, users.id))
@@ -73,7 +74,15 @@ export async function getSessionUser(): Promise<AuthUser | null> {
       .limit(1);
 
     if (rows.length > 0) {
-      return rows[0];
+      const { lastSeenAt, ...user } = rows[0];
+      // Throttled to once per hour so reads stay cheap.
+      if (Date.now() - lastSeenAt.getTime() > 3600_000) {
+        await db
+          .update(users)
+          .set({ lastSeenAt: new Date() })
+          .where(eq(users.id, user.id));
+      }
+      return user;
     }
   }
 

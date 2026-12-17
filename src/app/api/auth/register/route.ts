@@ -10,7 +10,8 @@ import {
 } from "@/db/seed";
 import { hashPassword } from "@/lib/auth/crypto";
 import { createUserSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rate-limit";
+import { checkRateLimitPersistent } from "@/lib/security/rate-limit";
+import { getClientIp } from "@/lib/security/client-ip";
 
 const RegisterSchema = z.object({
   name: z.string().min(2).max(60),
@@ -19,8 +20,8 @@ const RegisterSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const ip = request.headers.get("x-forwarded-for") || "local";
-  const rl = checkRateLimit(`register:${ip}`, 10, 60_000);
+  const ip = getClientIp(request);
+  const rl = await checkRateLimitPersistent(`register:${ip}`, 10, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Zu viele Registrierungen. Bitte kurz warten." },
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
     .values({
       email,
       name: parsed.data.name.trim(),
-      passwordHash: hashPassword(parsed.data.password),
+      passwordHash: await hashPassword(parsed.data.password),
       role: "member",
     })
     .returning({
