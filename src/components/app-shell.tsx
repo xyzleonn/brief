@@ -130,37 +130,45 @@ export function AppShell({
               );
             })}
           </nav>
-        </div>
-
-        <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
-          <div className="space-y-1.5 px-1">
+          <div className="mt-6 border-t border-[var(--border-hairline)] pt-3">
             <Link
               href="/willkommen"
-              className="flex items-center gap-2 rounded-md border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className={cn(
+                "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[14px] font-medium transition-colors",
+                isActive("/willkommen")
+                  ? "bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--text-primary)]",
+              )}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <SlidersHorizontal className="h-4 w-4 stroke-[1.75]" />
               <span>Themen wählen</span>
             </Link>
-            <Link
-              href="/konto"
-              className="flex items-center gap-2 rounded-md border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              <span>{isGuest ? "Sync-Token erstellen" : `Konto · ${userName || "Aktiv"}`}</span>
-            </Link>
           </div>
-          <div className="px-1">
+        </div>
+
+        <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4 px-1">
+          <div>
             <p className="text-[11px] font-medium text-[var(--text-muted)]">
               Nächstes Briefing
             </p>
             <p className="mt-0.5 text-xs font-medium text-[var(--text-primary)]">
               {nextBriefingLabel}
             </p>
-            <p className="tabular-nums text-xs text-[var(--text-secondary)]">
+            <p className="tabular-nums text-[11px] text-[var(--text-secondary)]">
               {nextBriefingCountdown}
             </p>
           </div>
-          <div className="flex items-center justify-between px-1">
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <Link
+              href="/konto"
+              className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-md border border-[var(--border-hairline)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <KeyRound className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {isGuest ? "Sync-Token" : userName || "Konto"}
+              </span>
+            </Link>
             <ThemeToggle compact />
           </div>
         </div>
