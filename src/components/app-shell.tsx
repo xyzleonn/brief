@@ -150,8 +150,8 @@ export function AppShell({
             </Link>
           </div>
           <div className="px-1">
-            <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              24/7 Live · Nächstes Briefing
+            <p className="text-[11px] font-medium text-[var(--text-muted)]">
+              Nächstes Briefing
             </p>
             <p className="mt-0.5 text-xs font-medium text-[var(--text-primary)]">
               {nextBriefingLabel}
@@ -182,7 +182,7 @@ export function AppShell({
       </header>
 
       {/* Main Content */}
-      <main id="main-content" tabIndex={-1} className="flex-1 pb-24 outline-none md:pb-14">
+      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 pb-24 focus-visible:outline-2 focus-visible:outline-[var(--text-primary)] md:pb-14">
         <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 md:px-10 md:py-10">
           {children}
         </div>
@@ -190,16 +190,18 @@ export function AppShell({
 
       {/* Mobile "Mehr" Drawer */}
       {moreOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end bg-black/40 backdrop-blur-[2px] md:hidden"
-          onClick={() => setMoreOpen(false)}
-        >
+        <div className="fixed inset-0 z-50 flex items-end md:hidden">
+          <button
+            type="button"
+            aria-label="Menü schließen"
+            onClick={() => setMoreOpen(false)}
+            className="fixed inset-0 bg-black/40 backdrop-blur-[2px]"
+          />
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Weitere Bereiche"
-            className="pb-safe w-full rounded-t-xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
-            onClick={(e) => e.stopPropagation()}
+            className="pb-safe relative z-10 w-full rounded-t-xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
           >
             <div className="mb-4 flex items-center justify-between">
               <span className="font-editorial text-lg font-medium">Mehr</span>

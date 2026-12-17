@@ -204,10 +204,10 @@ export function HeuteFeed({
       <header className="space-y-5 border-b border-[var(--border-hairline)] pb-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
+            <p className="text-xs font-medium text-[var(--text-muted)]">
               {dateLabel}
             </p>
-            <h1 className="mt-1.5 font-editorial text-3xl font-medium tracking-tight sm:text-4xl">
+            <h1 className="mt-1 font-editorial text-3xl font-medium tracking-tight sm:text-4xl">
               {greeting}
             </h1>
           </div>
@@ -216,7 +216,7 @@ export function HeuteFeed({
           <div
             role="tablist"
             aria-label="Nachrichten-Ansicht"
-            className="inline-flex self-start rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5"
+            className="grid w-full grid-cols-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 sm:inline-flex sm:w-auto sm:self-start"
           >
             <button
               type="button"
@@ -224,7 +224,7 @@ export function HeuteFeed({
               aria-selected={view === "live"}
               onClick={() => setView("live")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3",
                 view === "live"
                   ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
@@ -239,7 +239,7 @@ export function HeuteFeed({
               aria-selected={view === "morning"}
               onClick={() => setView("morning")}
               className={cn(
-                "tabular-nums rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                "tabular-nums whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3",
                 view === "morning"
                   ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
@@ -253,7 +253,7 @@ export function HeuteFeed({
               aria-selected={view === "evening"}
               onClick={() => setView("evening")}
               className={cn(
-                "tabular-nums rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                "tabular-nums whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3",
                 view === "evening"
                   ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
@@ -265,13 +265,13 @@ export function HeuteFeed({
         </div>
 
         {/* Sub-bar: Status / Progress + Refresh */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           {view === "live" ? (
             <p className="text-xs text-[var(--text-secondary)]">
               <span className="tabular-nums font-medium text-[var(--text-primary)]">
-                {filteredLiveItems.length} verifizierte Quellenmeldungen
+                {filteredLiveItems.length} Quellenmeldungen
               </span>{" "}
-              · Alle 15 Min. aktualisiert · Jede Meldung mit Originalquelle
+              · Alle 15 Min. aktualisiert
             </p>
           ) : (
             <div className="flex flex-1 items-center gap-3">
@@ -292,7 +292,7 @@ export function HeuteFeed({
             onClick={handleRefresh}
             disabled={refreshing}
             aria-busy={refreshing}
-            className="inline-flex items-center gap-1.5 self-start rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50"
           >
             <RefreshCw
               className={cn("h-3.5 w-3.5", refreshing && "animate-spin")}
@@ -307,27 +307,21 @@ export function HeuteFeed({
           <p role="alert" className="text-xs text-[var(--status-alert)]">{genError}</p>
         )}
 
-        {/* Visitor Onboarding / Sync Banner */}
+        {/* Compact Mobile-Only Visitor Actions (Desktop already has sidebar buttons) */}
         {isGuest && (
-          <div className="flex flex-col gap-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-3 text-xs text-[var(--text-secondary)] sm:flex-row sm:items-center sm:justify-between">
-            <span>
-              <strong className="font-medium text-[var(--text-primary)]">
-                Offener Besucher-Modus:
-              </strong>{" "}
-              Ohne Konto nutzbar. Wähle deine Themen oder erstelle einen
-              Sync-Token für mehrere Geräte.
-            </span>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs text-[var(--text-secondary)] md:hidden">
+            <span>Ohne Konto aktiv</span>
             <div className="flex shrink-0 items-center gap-2">
               <Link
                 href="/willkommen"
-                className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-page)]"
+                className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--text-primary)]"
               >
                 <SlidersHorizontal className="h-3 w-3" />
-                <span>Themen wählen</span>
+                <span>Themen</span>
               </Link>
               <Link
                 href="/konto"
-                className="rounded bg-[var(--accent-ink)] px-2.5 py-1 font-medium text-[var(--accent-ink-fg)] hover:opacity-90"
+                className="rounded bg-[var(--accent-ink)] px-2.5 py-1 font-medium text-[var(--accent-ink-fg)]"
               >
                 Sync-Token
               </Link>
@@ -351,8 +345,9 @@ export function HeuteFeed({
         )}
       </header>
 
-      {/* Horizontal Category Filter Strip */}
-      <div className="no-scrollbar flex items-center gap-5 overflow-x-auto border-b border-[var(--border-hairline)] pb-2.5">
+      {/* Horizontal Category Filter Strip with subtle right-edge fade */}
+      <div className="relative border-b border-[var(--border-hairline)]">
+        <div className="no-scrollbar flex items-center gap-5 overflow-x-auto pb-2.5 pr-8">
         <button
           type="button"
           onClick={() => setSelectedCategory("alle")}
@@ -380,6 +375,11 @@ export function HeuteFeed({
             {cat.name}
           </button>
         ))}
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[var(--bg-page)] to-transparent"
+        />
       </div>
 
       {/* VIEW 1: 24/7 LIVE STREAM */}
@@ -404,13 +404,11 @@ export function HeuteFeed({
                   key={item.id}
                   className={cn("py-5 first:pt-0", idx === 0 && "pb-7")}
                 >
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--text-secondary)]">
                     <span className="font-medium text-[var(--text-primary)]">
                       {item.categoryName}
                     </span>
-                    <span>·</span>
                     <span className="tabular-nums">{item.publishedAtLabel}</span>
-                    <span>·</span>
                     <span className="font-medium text-[var(--text-primary)]">
                       Quelle: {item.sourceName}
                     </span>

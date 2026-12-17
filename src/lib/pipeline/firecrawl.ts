@@ -5,6 +5,20 @@ import { assertSafeExternalUrl } from "@/lib/security/ssrf";
 import { sanitizePlainText } from "@/lib/utils";
 import { isAllowedByRobots } from "./rss";
 
+function cleanPublisherBoilerplate(text: string): string {
+  return text
+    .replace(/\bvorlesen\b\s*/gi, "")
+    .replace(/\bDruckansicht\b\s*/gi, "")
+    .replace(/\d+\s+Kommentare?\s+lesen\s*/gi, "")
+    .replace(/\(Bild:[^)]+\)\s*/gi, "")
+    .replace(/\bLesezeit:\s*\d+\s*Min\.?\s*/gi, "")
+    .replace(/\bInhaltsverzeichnis\b\s*/gi, "")
+    .replace(/\bheise\+\s*\|\s*/gi, "")
+    .replace(/\s*\([^)]{1,45},\s*[^)]{1,45}\)\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
  * Extracts and caches full article text using Firecrawl (when configured)
  * or safe direct HTML-to-text fallback. Respects robots.txt and SSRF rules.
@@ -59,7 +73,7 @@ export async function extractArticleContent(
         };
         const md = json.data?.markdown;
         if (md && md.length > 100) {
-          const cleaned = sanitizePlainText(md, 8000);
+          const cleaned = cleanPublisherBoilerplate(sanitizePlainText(md, 8000));
           await db
             .update(rawArticles)
             .set({
@@ -83,7 +97,7 @@ export async function extractArticleContent(
 
     if (res.ok) {
       const html = await res.text();
-      const cleaned = sanitizePlainText(html, 6000);
+      const cleaned = cleanPublisherBoilerplate(sanitizePlainText(html, 6000));
       if (cleaned.length > article.summarySnippet.length) {
         await db
           .update(rawArticles)

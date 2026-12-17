@@ -116,17 +116,14 @@ export default async function MeldungDetailPage({
 
         {/* Header */}
         <header className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-            <span className="font-medium uppercase tracking-wider text-[var(--text-primary)]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
+            <span className="font-medium text-[var(--text-primary)]">
               {categoryName}
             </span>
-            <span>·</span>
             <span className="tabular-nums">
               {formatGermanShortDateTime(publishedAt)} Uhr
             </span>
-            <span>·</span>
             <span className="tabular-nums">{readingMinutes} Min. Lesezeit</span>
-            <span>·</span>
             <span className="font-medium text-[var(--text-primary)]">
               Quelle: {publisher}
             </span>
@@ -146,7 +143,7 @@ export default async function MeldungDetailPage({
 
         {/* Extracted Background / Key Points */}
         <section className="space-y-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <h2 className="text-xs font-medium text-[var(--text-muted)]">
             Zusammenfassung & Kernaussagen
           </h2>
           <p className="text-[15px] leading-[1.7] text-[var(--text-secondary)]">
@@ -156,7 +153,7 @@ export default async function MeldungDetailPage({
 
         {/* Grounded Source Verification */}
         <section className="space-y-3 border-t border-[var(--border-hairline)] pt-6">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <h2 className="text-xs font-medium text-[var(--text-muted)]">
             Quelle & Beleg
           </h2>
           <a
@@ -170,11 +167,11 @@ export default async function MeldungDetailPage({
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
                   {publisher}
                 </span>
-                <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                  {row.sourceType === "official"
-                    ? "Primärquelle"
-                    : "Verifizierte Quelle"}
-                </span>
+                {row.sourceType === "official" && (
+                  <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                    Primärquelle
+                  </span>
+                )}
               </div>
               <p className="truncate text-sm text-[var(--text-secondary)]">
                 {row.title}

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Check, Copy, KeyRound, Sparkles } from "lucide-react";
+import { ArrowRight, Check, Copy, KeyRound } from "lucide-react";
 
 export function TokenAuthCard({
   initialMode = "create",
@@ -105,7 +105,7 @@ export function TokenAuthCard({
         </div>
 
         <div className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] p-3.5">
-          <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+          <p className="text-[11px] font-medium text-[var(--text-muted)]">
             Sync-Token
           </p>
           <p className="mt-1 select-all font-mono text-sm font-semibold tracking-wide text-[var(--text-primary)]">
@@ -140,8 +140,8 @@ export function TokenAuthCard({
             }}
             className="inline-flex items-center justify-center gap-2 rounded-md bg-[var(--accent-ink)] px-4 py-2.5 text-xs font-medium text-[var(--accent-ink-fg)] hover:opacity-90"
           >
-            <Sparkles className="h-3.5 w-3.5" />
             <span>Weiter zum Themen-Picker</span>
+            <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
@@ -158,7 +158,7 @@ export function TokenAuthCard({
           tageslage<span className="text-[var(--status-update)]">.</span>
         </Link>
         <p className="mt-2 text-sm text-[var(--text-secondary)]">
-          Persönlicher Sync ohne E-Mail & Passwort — genau wie ein Schlüssel.
+          Persönlicher Sync ohne E-Mail und Passwort. Funktioniert wie ein Schlüssel.
         </p>
       </div>
 
@@ -263,7 +263,7 @@ export function TokenAuthCard({
 
       <p className="mt-5 text-center text-xs text-[var(--text-muted)]">
         <Link href="/" className="hover:text-[var(--text-primary)] hover:underline">
-          Ohne Konto weiterlesen →
+          Ohne Konto weiterlesen
         </Link>
       </p>
     </div>

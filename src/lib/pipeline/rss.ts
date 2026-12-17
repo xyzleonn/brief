@@ -189,7 +189,10 @@ export function parseFeedXml(xml: string): ParsedFeedItem[] {
   const channel = rss?.channel as Record<string, unknown> | undefined;
   if (channel?.item) {
     for (const raw of asArray(channel.item as Record<string, unknown>[])) {
-      const title = sanitizePlainText(extractText(raw.title), 300);
+      const title = sanitizePlainText(extractText(raw.title), 300).replace(
+        /^heise\+\s*\|\s*/i,
+        "",
+      );
       const link = extractText(raw.link).trim();
       if (!title || !link || /^anzeige\s*:/i.test(title)) continue;
       const pubStr = extractText(raw.pubDate || raw["dc:date"]);
@@ -199,7 +202,7 @@ export function parseFeedXml(xml: string): ParsedFeedItem[] {
       const desc = sanitizePlainText(
         extractText(raw["content:encoded"] || raw.description),
         3000,
-      );
+      ).replace(/\s*\([^)]{1,45},\s*[^)]{1,45}\)\s*$/g, "");
       const enclosure = raw.enclosure as Record<string, unknown> | undefined;
       const media = raw["media:content"] as Record<string, unknown> | undefined;
       const imageUrl =

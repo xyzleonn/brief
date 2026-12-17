@@ -16,12 +16,31 @@ export interface ExtractiveResult {
   remainingUncertainties: string[];
 }
 
-function splitGermanSentences(text: string): string[] {
+function cleanExtractiveNoise(text: string): string {
   return text
+    .replace(/\bvorlesen\b\s*/gi, "")
+    .replace(/\bDruckansicht\b\s*/gi, "")
+    .replace(/\d+\s+Kommentare?\s+lesen\s*/gi, "")
+    .replace(/\(Bild:[^)]+\)\s*/gi, "")
+    .replace(/\bLesezeit:\s*\d+\s*Min\.?\s*/gi, "")
+    .replace(/\bInhaltsverzeichnis\b\s*/gi, "")
+    .replace(/\bheise\+\s*\|\s*/gi, "")
+    .replace(/\s*\([^)]{1,45},\s*[^)]{1,45}\)\s*$/g, "")
     .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitGermanSentences(text: string): string[] {
+  return cleanExtractiveNoise(text)
     .split(/(?<=[.!?])\s+(?=[A-ZÄÖÜ0-9„"'])/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 35 && s.length <= 360);
+    .filter(
+      (s) =>
+        s.length >= 35 &&
+        s.length <= 360 &&
+        !s.endsWith("?") &&
+        !/^(Anzeige|Mehr zum Thema|Lesen Sie auch)\b/i.test(s),
+    );
 }
 
 /**
