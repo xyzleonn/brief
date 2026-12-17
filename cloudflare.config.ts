@@ -5,7 +5,7 @@ export default defineConfig({
     name: "brief",
     entrypoint: "./src/cloudflare-worker.ts",
     compatibilityDate: "2026-12-17",
-    compatibilityFlags: ["nodejs_compat"],
+    compatibilityFlags: ["nodejs_compat", "nodejs_compat_populate_process_env"],
     triggers: [triggers.scheduled({ schedule: "*/15 * * * *" })],
     assets: {
       htmlHandling: "none",

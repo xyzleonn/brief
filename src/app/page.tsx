@@ -18,7 +18,6 @@ import {
   type BriefingArticleCard,
   type LiveNewsCard,
 } from "@/components/heute-feed";
-import { ingestRssSources } from "@/lib/pipeline/rss";
 import { getShellContext } from "@/lib/queries/shell";
 import {
   formatGermanFullDate,
@@ -53,8 +52,8 @@ export default async function HeutePage() {
 
   const catNameMap = new Map(userInterests.map((c) => [c.slug, c.name]));
 
-  // Load 24/7 Live News Stream from rawArticles (auto-ingest once if empty)
-  let rawRows = await db
+  // Load 24/7 Live News Stream from rawArticles (populated by Cron / Jetzt aktualisieren)
+  const rawRows = await db
     .select({
       id: rawArticles.id,
       title: rawArticles.title,
@@ -69,25 +68,6 @@ export default async function HeutePage() {
     .leftJoin(sources, eq(rawArticles.sourceId, sources.id))
     .orderBy(desc(rawArticles.publishedAt), desc(rawArticles.fetchedAt))
     .limit(45);
-
-  if (rawRows.length === 0) {
-    await ingestRssSources(5).catch(() => null);
-    rawRows = await db
-      .select({
-        id: rawArticles.id,
-        title: rawArticles.title,
-        summarySnippet: rawArticles.summarySnippet,
-        canonicalUrl: rawArticles.canonicalUrl,
-        publishedAt: rawArticles.publishedAt,
-        language: rawArticles.language,
-        sourceName: sources.name,
-        categorySlug: sources.categorySlug,
-      })
-      .from(rawArticles)
-      .leftJoin(sources, eq(rawArticles.sourceId, sources.id))
-      .orderBy(desc(rawArticles.publishedAt), desc(rawArticles.fetchedAt))
-      .limit(45);
-  }
 
   const liveItems: LiveNewsCard[] = rawRows.map((r) => {
     const pub = r.publishedAt ?? new Date();

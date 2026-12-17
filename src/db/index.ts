@@ -43,16 +43,38 @@ async function createLocalPgliteDb(): Promise<DbInstance> {
   return drizzle(pglite as never, { schema }) as unknown as DbInstance;
 }
 
+function getDatabaseUrlSync(): string | undefined {
+  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
+  return undefined;
+}
+
+async function resolveDatabaseUrl(): Promise<string | undefined> {
+  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
+  try {
+    const modName = "cloudflare:workers";
+    const cfWorkers = (await import(/* @vite-ignore */ modName)) as {
+      env?: { DATABASE_URL?: string };
+    };
+    if (cfWorkers?.env?.DATABASE_URL) {
+      process.env.DATABASE_URL = cfWorkers.env.DATABASE_URL;
+      return cfWorkers.env.DATABASE_URL;
+    }
+  } catch {
+    // Not running inside Cloudflare Workers
+  }
+  return undefined;
+}
+
 function getDbSync(): DbInstance {
   if (globalForDb.__briefDb) return globalForDb.__briefDb;
-  const databaseUrl = process.env.DATABASE_URL;
+  const databaseUrl = getDatabaseUrlSync();
   if (databaseUrl && !databaseUrl.startsWith("pglite://")) {
     const instance = createPostgresDb(databaseUrl);
     globalForDb.__briefDb = instance;
     return instance;
   }
   throw new Error(
-    "Local PGlite requires async initialization via ensureDatabaseSchema() first, or set DATABASE_URL.",
+    "Database not initialized. Call ensureDatabaseSchema() first or set DATABASE_URL.",
   );
 }
 
@@ -364,8 +386,16 @@ export async function ensureDatabaseSchema(): Promise<void> {
     return globalForDb.__briefInitPromise;
   }
   const init = (async () => {
-    const databaseUrl = process.env.DATABASE_URL;
+    const databaseUrl = await resolveDatabaseUrl();
     if (!databaseUrl || databaseUrl.startsWith("pglite://")) {
+      const isWorkers =
+        typeof navigator !== "undefined" &&
+        navigator.userAgent === "Cloudflare-Workers";
+      if (isWorkers) {
+        throw new Error(
+          "DATABASE_URL Secret fehlt im Cloudflare Worker.",
+        );
+      }
       if (!globalForDb.__briefDb) {
         globalForDb.__briefDb = await createLocalPgliteDb();
       }
@@ -374,12 +404,16 @@ export async function ensureDatabaseSchema(): Promise<void> {
       }
       return;
     }
-    const instance = getDbSync();
+    const instance = createPostgresDb(databaseUrl);
+    globalForDb.__briefDb = instance;
     const client = (instance as unknown as { $client?: postgres.Sql }).$client;
     if (client) {
       await client.unsafe(BOOTSTRAP_SQL);
     }
   })();
-  globalForDb.__briefInitPromise = init;
+  globalForDb.__briefInitPromise = init.catch((err) => {
+    globalForDb.__briefInitPromise = undefined;
+    throw err;
+  });
   return init;
 }
