@@ -1,0 +1,347 @@
+import path from "node:path";
+import fs from "node:fs";
+import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
+import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
+import postgres from "postgres";
+import { PGlite } from "@electric-sql/pglite";
+import * as schema from "./schema";
+
+type DbInstance = ReturnType<typeof drizzlePostgres<typeof schema>>;
+
+const globalForDb = globalThis as unknown as {
+  __briefDb?: DbInstance;
+  __briefPglite?: PGlite;
+  __briefInitPromise?: Promise<void>;
+};
+
+function createDb(): DbInstance {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (databaseUrl && !databaseUrl.startsWith("pglite://")) {
+    const client = postgres(databaseUrl, {
+      max: 10,
+      idle_timeout: 20,
+      connect_timeout: 10,
+    });
+    return drizzlePostgres(client, { schema });
+  }
+
+  const dataDir = path.join(process.cwd(), ".data", "pglite");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const pglite =
+    globalForDb.__briefPglite ?? new PGlite(dataDir);
+  globalForDb.__briefPglite = pglite;
+  // Cast aligns PGlite drizzle instance with PostgresJsDatabase interface for shared queries
+  return drizzlePglite(pglite, { schema }) as unknown as DbInstance;
+}
+
+export const db: DbInstance = globalForDb.__briefDb ?? createDb();
+if (process.env.NODE_ENV !== "production") {
+  globalForDb.__briefDb = db;
+}
+
+const BOOTSTRAP_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'owner',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  theme TEXT NOT NULL DEFAULT 'system',
+  timezone TEXT NOT NULL DEFAULT 'Europe/Berlin',
+  morning_time TEXT NOT NULL DEFAULT '08:00',
+  evening_time TEXT NOT NULL DEFAULT '20:00',
+  research_depth TEXT NOT NULL DEFAULT 'balanced',
+  daily_token_limit INTEGER NOT NULL DEFAULT 250000,
+  daily_spend_limit_usd REAL NOT NULL DEFAULT 2.5,
+  push_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  ai_config JSONB NOT NULL,
+  encrypted_api_keys JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS encrypted_api_keys JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+CREATE TABLE IF NOT EXISTS interests (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  priority INTEGER NOT NULL DEFAULT 5,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS interests_user_slug_idx ON interests(user_id, slug);
+
+CREATE TABLE IF NOT EXISTS sources (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  feed_url TEXT NOT NULL UNIQUE,
+  category_slug TEXT NOT NULL,
+  source_type TEXT NOT NULL DEFAULT 'journalism',
+  credibility_score INTEGER NOT NULL DEFAULT 85,
+  language TEXT NOT NULL DEFAULT 'de',
+  respect_robots BOOLEAN NOT NULL DEFAULT TRUE,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  last_fetched_at TIMESTAMPTZ,
+  last_error TEXT,
+  error_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS sources_category_idx ON sources(category_slug);
+
+CREATE TABLE IF NOT EXISTS raw_articles (
+  id SERIAL PRIMARY KEY,
+  source_id INTEGER REFERENCES sources(id) ON DELETE SET NULL,
+  canonical_url TEXT NOT NULL UNIQUE,
+  url_hash TEXT NOT NULL,
+  title TEXT NOT NULL,
+  author TEXT,
+  published_at TIMESTAMPTZ,
+  summary_snippet TEXT NOT NULL DEFAULT '',
+  extracted_content TEXT NOT NULL DEFAULT '',
+  image_url TEXT,
+  language TEXT NOT NULL DEFAULT 'de',
+  content_hash TEXT,
+  extraction_method TEXT NOT NULL DEFAULT 'rss',
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS raw_articles_published_idx ON raw_articles(published_at);
+CREATE INDEX IF NOT EXISTS raw_articles_source_idx ON raw_articles(source_id);
+
+CREATE TABLE IF NOT EXISTS story_clusters (
+  id SERIAL PRIMARY KEY,
+  cluster_key TEXT NOT NULL UNIQUE,
+  topic_label TEXT NOT NULL,
+  category_slug TEXT NOT NULL,
+  importance_score REAL NOT NULL DEFAULT 0,
+  raw_article_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS briefings (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  briefing_date TEXT NOT NULL,
+  edition TEXT NOT NULL,
+  title TEXT NOT NULL,
+  intro_summary TEXT NOT NULL,
+  total_reading_minutes INTEGER NOT NULL DEFAULT 5,
+  status TEXT NOT NULL DEFAULT 'published',
+  is_demo BOOLEAN NOT NULL DEFAULT FALSE,
+  published_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS briefings_user_date_edition_idx ON briefings(user_id, briefing_date, edition);
+
+CREATE TABLE IF NOT EXISTS generated_articles (
+  id SERIAL PRIMARY KEY,
+  briefing_id INTEGER REFERENCES briefings(id) ON DELETE CASCADE,
+  cluster_id INTEGER REFERENCES story_clusters(id) ON DELETE SET NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL UNIQUE,
+  headline TEXT NOT NULL,
+  category_slug TEXT NOT NULL,
+  category_name TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  background TEXT NOT NULL,
+  why_it_matters TEXT NOT NULL,
+  confirmed_facts JSONB NOT NULL DEFAULT '[]'::jsonb,
+  remaining_uncertainties JSONB NOT NULL DEFAULT '[]'::jsonb,
+  related_developments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  image_url TEXT,
+  reading_time_minutes INTEGER NOT NULL DEFAULT 2,
+  is_update BOOLEAN NOT NULL DEFAULT FALSE,
+  previous_article_id INTEGER,
+  significance_score REAL NOT NULL DEFAULT 50,
+  revision_count INTEGER NOT NULL DEFAULT 1,
+  is_demo BOOLEAN NOT NULL DEFAULT FALSE,
+  published_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS generated_articles_briefing_idx ON generated_articles(briefing_id);
+CREATE INDEX IF NOT EXISTS generated_articles_category_idx ON generated_articles(category_slug);
+CREATE INDEX IF NOT EXISTS generated_articles_published_idx ON generated_articles(published_at);
+
+CREATE TABLE IF NOT EXISTS article_revisions (
+  id SERIAL PRIMARY KEY,
+  article_id INTEGER NOT NULL REFERENCES generated_articles(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  change_note TEXT NOT NULL,
+  snapshot JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS article_revisions_article_idx ON article_revisions(article_id);
+
+CREATE TABLE IF NOT EXISTS source_citations (
+  id SERIAL PRIMARY KEY,
+  article_id INTEGER NOT NULL REFERENCES generated_articles(id) ON DELETE CASCADE,
+  raw_article_id INTEGER REFERENCES raw_articles(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  publisher TEXT NOT NULL,
+  credibility_label TEXT NOT NULL DEFAULT 'Verifiziert',
+  evidence_snippet TEXT NOT NULL DEFAULT '',
+  published_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS source_citations_article_idx ON source_citations(article_id);
+
+CREATE TABLE IF NOT EXISTS monitoring_topics (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,
+  title TEXT NOT NULL,
+  instructions TEXT NOT NULL,
+  check_frequency_minutes INTEGER NOT NULL DEFAULT 360,
+  preferred_sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+  keywords JSONB NOT NULL DEFAULT '[]'::jsonb,
+  relevance_threshold REAL NOT NULL DEFAULT 0.65,
+  notify_on_change BOOLEAN NOT NULL DEFAULT TRUE,
+  status TEXT NOT NULL DEFAULT 'active',
+  is_default BOOLEAN NOT NULL DEFAULT FALSE,
+  previous_summary TEXT NOT NULL DEFAULT '',
+  last_checked_at TIMESTAMPTZ,
+  last_changed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS monitoring_topics_user_slug_idx ON monitoring_topics(user_id, slug);
+
+CREATE TABLE IF NOT EXISTS monitoring_events (
+  id SERIAL PRIMARY KEY,
+  topic_id INTEGER NOT NULL REFERENCES monitoring_topics(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  impact_balanced TEXT NOT NULL DEFAULT '',
+  change_type TEXT NOT NULL DEFAULT 'update',
+  source_links JSONB NOT NULL DEFAULT '[]'::jsonb,
+  significance_score REAL NOT NULL DEFAULT 0.75,
+  notified BOOLEAN NOT NULL DEFAULT FALSE,
+  is_demo BOOLEAN NOT NULL DEFAULT FALSE,
+  detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS monitoring_events_topic_idx ON monitoring_events(topic_id);
+
+CREATE TABLE IF NOT EXISTS bookmarks (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  article_id INTEGER NOT NULL REFERENCES generated_articles(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS bookmarks_user_article_idx ON bookmarks(user_id, article_id);
+
+CREATE TABLE IF NOT EXISTS reading_history (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  article_id INTEGER NOT NULL REFERENCES generated_articles(id) ON DELETE CASCADE,
+  read_progress INTEGER NOT NULL DEFAULT 100,
+  completed_at TIMESTAMPTZ,
+  last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reading_history_user_article_idx ON reading_history(user_id, article_id);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  link_url TEXT NOT NULL DEFAULT '/',
+  type TEXT NOT NULL DEFAULT 'briefing',
+  read_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx ON push_subscriptions(user_id);
+
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+  id SERIAL PRIMARY KEY,
+  job_type TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 3,
+  locked_at TIMESTAMPTZ,
+  locked_by TEXT,
+  next_run_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_error TEXT,
+  completed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS scheduled_jobs_status_next_idx ON scheduled_jobs(status, next_run_at);
+
+CREATE TABLE IF NOT EXISTS research_runs (
+  id SERIAL PRIMARY KEY,
+  run_type TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running',
+  articles_discovered INTEGER NOT NULL DEFAULT 0,
+  articles_deduplicated INTEGER NOT NULL DEFAULT 0,
+  clusters_formed INTEGER NOT NULL DEFAULT 0,
+  articles_published INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  finished_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  task TEXT NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  total_tokens INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_usd REAL NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  success BOOLEAN NOT NULL DEFAULT TRUE,
+  error_message TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ai_usage_logs_created_idx ON ai_usage_logs(created_at);
+`;
+
+export async function ensureDatabaseSchema(): Promise<void> {
+  if (globalForDb.__briefInitPromise) {
+    return globalForDb.__briefInitPromise;
+  }
+  const init = (async () => {
+    if (globalForDb.__briefPglite) {
+      await globalForDb.__briefPglite.exec(BOOTSTRAP_SQL);
+      return;
+    }
+    const client = (db as unknown as { $client?: postgres.Sql }).$client;
+    if (client) {
+      await client.unsafe(BOOTSTRAP_SQL);
+    }
+  })();
+  globalForDb.__briefInitPromise = init;
+  return init;
+}

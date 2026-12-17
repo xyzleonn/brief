@@ -1,0 +1,225 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
+import {
+  Archive,
+  Bookmark,
+  Compass,
+  Menu,
+  Newspaper,
+  Radar,
+  Settings,
+  X,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { ThemeToggle } from "./theme-toggle";
+import { PwaRegister } from "./pwa-register";
+
+interface AppShellProps {
+  children: React.ReactNode;
+  activeMonitoringCount?: number;
+  nextBriefingLabel?: string;
+  nextBriefingCountdown?: string;
+}
+
+const NAV_ITEMS = [
+  { href: "/", label: "Heute", icon: Newspaper },
+  { href: "/entdecken", label: "Entdecken", icon: Compass },
+  { href: "/monitoring", label: "Monitoring", icon: Radar },
+  { href: "/archiv", label: "Archiv", icon: Archive },
+  { href: "/lesezeichen", label: "Lesezeichen", icon: Bookmark },
+  { href: "/einstellungen", label: "Einstellungen", icon: Settings },
+] as const;
+
+export function AppShell({
+  children,
+  activeMonitoringCount = 0,
+  nextBriefingLabel = "Morgen-Briefing",
+  nextBriefingCountdown = "08:00",
+}: AppShellProps) {
+  const pathname = usePathname();
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const isActive = (href: string) => {
+    if (href === "/") return pathname === "/";
+    return pathname === href || pathname.startsWith(`${href}/`);
+  };
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] md:flex">
+      <PwaRegister />
+
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden md:flex md:w-[252px] md:shrink-0 md:flex-col md:justify-between md:border-r md:border-[var(--border-hairline)] md:bg-[var(--bg-surface)] md:px-4 md:py-6 md:sticky md:top-0 md:h-screen">
+        <div>
+          <Link
+            href="/"
+            className="inline-flex items-baseline px-2.5 py-1 text-[28px] font-semibold tracking-tight font-editorial"
+          >
+            brief<span className="text-[var(--status-update)]">.</span>
+          </Link>
+
+          <nav aria-label="Hauptnavigation" className="mt-8 space-y-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = isActive(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={cn(
+                    "flex items-center justify-between rounded-lg px-2.5 py-2 text-[14px] font-medium transition-colors",
+                    active
+                      ? "bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--text-primary)]",
+                  )}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="h-4 w-4 stroke-[1.75]" />
+                    <span>{item.label}</span>
+                  </span>
+                  {item.href === "/monitoring" && activeMonitoringCount > 0 && (
+                    <span className="tabular-nums rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
+                      {activeMonitoringCount}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+          <div className="px-1">
+            <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              Nächste Ausgabe
+            </p>
+            <p className="mt-0.5 text-xs font-medium text-[var(--text-primary)]">
+              {nextBriefingLabel}
+            </p>
+            <p className="tabular-nums text-xs text-[var(--text-secondary)]">
+              {nextBriefingCountdown}
+            </p>
+          </div>
+          <div className="flex items-center justify-between px-1">
+            <ThemeToggle compact />
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Top Header */}
+      <header className="pt-safe sticky top-0 z-30 flex items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-page)]/90 px-4 py-3 backdrop-blur-md md:hidden">
+        <Link
+          href="/"
+          className="font-editorial text-2xl font-semibold tracking-tight"
+        >
+          brief<span className="text-[var(--status-update)]">.</span>
+        </Link>
+        <div className="flex items-center gap-2">
+          <span className="tabular-nums rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+            {nextBriefingLabel.split(" ")[0]} · {nextBriefingCountdown}
+          </span>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 pb-24 md:pb-14">
+        <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 md:px-10 md:py-10">
+          {children}
+        </div>
+      </main>
+
+      {/* Mobile "Mehr" Drawer */}
+      {moreOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-black/40 backdrop-blur-[2px] md:hidden"
+          onClick={() => setMoreOpen(false)}
+        >
+          <div
+            className="pb-safe w-full rounded-t-xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <span className="font-editorial text-lg font-medium">Mehr</span>
+              <button
+                type="button"
+                onClick={() => setMoreOpen(false)}
+                aria-label="Menü schließen"
+                className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-1">
+              <Link
+                href="/lesezeichen"
+                onClick={() => setMoreOpen(false)}
+                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
+              >
+                <Bookmark className="h-4 w-4" />
+                <span>Lesezeichen</span>
+              </Link>
+              <Link
+                href="/einstellungen"
+                onClick={() => setMoreOpen(false)}
+                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
+              >
+                <Settings className="h-4 w-4" />
+                <span>Einstellungen & System</span>
+              </Link>
+            </div>
+            <div className="mt-4 flex items-center justify-between border-t border-[var(--border-hairline)] pt-4">
+              <span className="text-xs text-[var(--text-secondary)]">
+                Darstellung
+              </span>
+              <ThemeToggle compact />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/92 backdrop-blur-md md:hidden"
+      >
+        <div className="grid grid-cols-5">
+          {NAV_ITEMS.slice(0, 4).map((item) => {
+            const Icon = item.icon;
+            const active = isActive(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  "flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors",
+                  active
+                    ? "text-[var(--text-primary)]"
+                    : "text-[var(--text-muted)]",
+                )}
+              >
+                <Icon className="h-[18px] w-[18px] stroke-[1.75]" />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            className={cn(
+              "flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors",
+              isActive("/lesezeichen") || isActive("/einstellungen")
+                ? "text-[var(--text-primary)]"
+                : "text-[var(--text-muted)]",
+            )}
+          >
+            <Menu className="h-[18px] w-[18px] stroke-[1.75]" />
+            <span>Mehr</span>
+          </button>
+        </div>
+      </nav>
+    </div>
+  );
+}

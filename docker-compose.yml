@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: brief
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-brief_dev_password}
+      POSTGRES_DB: brief
+    volumes:
+      - brief_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brief"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://brief:${POSTGRES_PASSWORD:-brief_dev_password}@postgres:5432/brief
+      PORT: 3000
+    ports:
+      - "3000:3000"
+
+  worker:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://brief:${POSTGRES_PASSWORD:-brief_dev_password}@postgres:5432/brief
+    command: ["pnpm", "worker"]
+
+  # Optional local AI profile: docker compose --profile local-ai up -d
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    volumes:
+      - brief_ollama:/root/.ollama
+    ports:
+      - "11434:11434"
+
+volumes:
+  brief_pgdata:
+  brief_ollama:

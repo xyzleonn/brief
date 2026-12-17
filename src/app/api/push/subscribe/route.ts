@@ -1,0 +1,45 @@
+import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { pushSubscriptions, userPreferences } from "@/db/schema";
+import { getSessionUser } from "@/lib/auth/session";
+
+const SubSchema = z.object({
+  endpoint: z.string().url(),
+  keys: z.object({
+    p256dh: z.string().min(1),
+    auth: z.string().min(1),
+  }),
+});
+
+export async function POST(request: Request) {
+  const user = await getSessionUser();
+  if (!user) {
+    return NextResponse.json({ error: "Nicht angemeldet." }, { status: 401 });
+  }
+
+  const body = await request.json().catch(() => null);
+  const parsed = SubSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Ungültige Push-Daten." }, { status: 400 });
+  }
+
+  await db
+    .insert(pushSubscriptions)
+    .values({
+      userId: user.id,
+      endpoint: parsed.data.endpoint,
+      p256dh: parsed.data.keys.p256dh,
+      auth: parsed.data.keys.auth,
+      userAgent: request.headers.get("user-agent")?.slice(0, 200) || null,
+    })
+    .onConflictDoNothing({ target: pushSubscriptions.endpoint });
+
+  await db
+    .update(userPreferences)
+    .set({ pushEnabled: true, updatedAt: new Date() })
+    .where(eq(userPreferences.userId, user.id));
+
+  return NextResponse.json({ ok: true });
+}
