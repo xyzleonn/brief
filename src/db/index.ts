@@ -1,43 +1,63 @@
-import path from "node:path";
-import fs from "node:fs";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
-import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import postgres from "postgres";
-import { PGlite } from "@electric-sql/pglite";
 import * as schema from "./schema";
 
 type DbInstance = ReturnType<typeof drizzlePostgres<typeof schema>>;
 
 const globalForDb = globalThis as unknown as {
   __briefDb?: DbInstance;
-  __briefPglite?: PGlite;
+  __briefPglite?: { exec: (sql: string) => Promise<unknown> };
   __briefInitPromise?: Promise<void>;
 };
 
-function createDb(): DbInstance {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (databaseUrl && !databaseUrl.startsWith("pglite://")) {
-    const client = postgres(databaseUrl, {
-      max: 10,
-      idle_timeout: 20,
-      connect_timeout: 10,
-    });
-    return drizzlePostgres(client, { schema });
-  }
+function createPostgresDb(databaseUrl: string): DbInstance {
+  const client = postgres(databaseUrl, {
+    max: 10,
+    idle_timeout: 20,
+    connect_timeout: 10,
+    prepare: false, // Required for Cloudflare Hyperdrive / PgBouncer
+  });
+  return drizzlePostgres(client, { schema });
+}
 
+async function createLocalPgliteDb(): Promise<DbInstance> {
+  const [{ default: path }, { default: fs }, { PGlite }, { drizzle }] =
+    await Promise.all([
+      import("node:path"),
+      import("node:fs"),
+      import("@electric-sql/pglite"),
+      import("drizzle-orm/pglite"),
+    ]);
   const dataDir = path.join(process.cwd(), ".data", "pglite");
   fs.mkdirSync(dataDir, { recursive: true });
-  const pglite =
-    globalForDb.__briefPglite ?? new PGlite(dataDir);
-  globalForDb.__briefPglite = pglite;
-  // Cast aligns PGlite drizzle instance with PostgresJsDatabase interface for shared queries
-  return drizzlePglite(pglite, { schema }) as unknown as DbInstance;
+  const pglite = globalForDb.__briefPglite ?? new PGlite(dataDir);
+  globalForDb.__briefPglite = pglite as unknown as {
+    exec: (sql: string) => Promise<unknown>;
+  };
+  return drizzle(pglite as never, { schema }) as unknown as DbInstance;
 }
 
-export const db: DbInstance = globalForDb.__briefDb ?? createDb();
-if (process.env.NODE_ENV !== "production") {
-  globalForDb.__briefDb = db;
+function getDbSync(): DbInstance {
+  if (globalForDb.__briefDb) return globalForDb.__briefDb;
+  const databaseUrl = process.env.DATABASE_URL;
+  if (databaseUrl && !databaseUrl.startsWith("pglite://")) {
+    const instance = createPostgresDb(databaseUrl);
+    globalForDb.__briefDb = instance;
+    return instance;
+  }
+  throw new Error(
+    "Local PGlite requires async initialization via ensureDatabaseSchema() first, or set DATABASE_URL.",
+  );
 }
+
+// Lazy proxy so importing `@/db` in Workers never touches PGlite when DATABASE_URL is set,
+// while local Node dev initializes PGlite on first ensureDatabaseSchema() call.
+export const db: DbInstance = new Proxy({} as DbInstance, {
+  get(_target, prop, receiver) {
+    const instance = getDbSync();
+    return Reflect.get(instance, prop, receiver);
+  },
+});
 
 const BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS users (
@@ -333,11 +353,18 @@ export async function ensureDatabaseSchema(): Promise<void> {
     return globalForDb.__briefInitPromise;
   }
   const init = (async () => {
-    if (globalForDb.__briefPglite) {
-      await globalForDb.__briefPglite.exec(BOOTSTRAP_SQL);
+    const databaseUrl = process.env.DATABASE_URL;
+    if (!databaseUrl || databaseUrl.startsWith("pglite://")) {
+      if (!globalForDb.__briefDb) {
+        globalForDb.__briefDb = await createLocalPgliteDb();
+      }
+      if (globalForDb.__briefPglite) {
+        await globalForDb.__briefPglite.exec(BOOTSTRAP_SQL);
+      }
       return;
     }
-    const client = (db as unknown as { $client?: postgres.Sql }).$client;
+    const instance = getDbSync();
+    const client = (instance as unknown as { $client?: postgres.Sql }).$client;
     if (client) {
       await client.unsafe(BOOTSTRAP_SQL);
     }

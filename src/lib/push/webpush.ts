@@ -1,4 +1,3 @@
-import webpush from "web-push";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { pushSubscriptions } from "@/db/schema";
@@ -16,6 +15,8 @@ export async function sendPushToUser(
   if (!isWebPushConfigured()) {
     return { sent: 0, failed: 0 };
   }
+
+  const webpush = (await import("web-push")).default;
 
   webpush.setVapidDetails(
     process.env.VAPID_SUBJECT || "mailto:admin@brief.local",

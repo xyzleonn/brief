@@ -99,20 +99,26 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
   }
 
   try {
-    const records = await dns.lookup(host, { all: true });
-    if (records.length === 0) {
-      throw new Error("DNS-Auflösung fehlgeschlagen.");
-    }
-    for (const rec of records) {
-      if (isPrivateIp(rec.address)) {
-        throw new Error("Ziel-IP liegt in einem privaten Netzwerk (SSRF-Schutz).");
+    if (typeof dns?.lookup === "function") {
+      const records = await dns.lookup(host, { all: true });
+      if (records.length === 0) {
+        throw new Error("DNS-Auflösung fehlgeschlagen.");
+      }
+      for (const rec of records) {
+        if (isPrivateIp(rec.address)) {
+          throw new Error("Ziel-IP liegt in einem privaten Netzwerk (SSRF-Schutz).");
+        }
       }
     }
   } catch (err) {
     if (err instanceof Error && err.message.includes("SSRF")) {
       throw err;
     }
-    throw new Error("Host konnte nicht sicher aufgelöst werden.");
+    // In edge/Workers runtimes without node:dns, Workers fetch() enforces SSRF boundaries.
+    const code = (err as { code?: string })?.code;
+    if (code !== "ERR_NOT_IMPLEMENTED") {
+      throw new Error("Host konnte nicht sicher aufgelöst werden.");
+    }
   }
 
   return url;

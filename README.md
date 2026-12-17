@@ -29,6 +29,21 @@ pnpm test
 pnpm build
 ```
 
+## Cloudflare Workers Deployment (`vinext`)
+
+**brief.** unterstützt Cloudflare Workers über `vinext` inkl. stündlichem Cron Trigger (`0 * * * *`) für `08:00` / `20:00` (`Europe/Berlin`) Briefings und Monitoring-Checks.
+
+1. Kostenlose PostgreSQL-Datenbank (z. B. [Neon](https://neon.tech) oder Supabase + Cloudflare Hyperdrive) anlegen und `DATABASE_URL` bereithalten.
+2. Worker bauen & deployen:
+
+```bash
+pnpm run build:vinext
+pnpm dlx cf login
+pnpm run deploy:vinext
+```
+
+3. Secrets im Cloudflare Dashboard oder per CLI setzen (`DATABASE_URL`, `SESSION_SECRET`, `ENCRYPTION_KEY`, `PUBLIC_MODE=true`).
+
 ## Hintergrund-Scheduler & Docker-Deployment
 
 Der Scheduler läuft unabhängig vom Browser entweder über den eigenständigen Worker (`pnpm worker`) oder über einen externen Cron-Aufruf auf `POST /api/cron/tick` (mit `Authorization: Bearer $CRON_SECRET`).
