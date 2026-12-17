@@ -48,7 +48,7 @@ self.addEventListener("fetch", (event) => {
 
 self.addEventListener("push", (event) => {
   if (!event.data) return;
-  let data = { title: "brief.", body: "Neue Meldung verfügbar", url: "/" };
+  let data = { title: "tageslage.", body: "Neue Meldung verfügbar", url: "/" };
   try {
     data = { ...data, ...event.data.json() };
   } catch {

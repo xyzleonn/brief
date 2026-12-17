@@ -287,7 +287,7 @@ export async function runBriefingPipeline(opts: {
       const categoryName =
         interestMap.get(cluster.categorySlug)?.name ?? cluster.categorySlug;
 
-      const systemPrompt = `Du bist ein erfahrener deutscher Nachrichtenredakteur für das digitale Qualitätsmedium "brief.".
+      const systemPrompt = `Du bist ein erfahrener deutscher Nachrichtenredakteur für das digitale Qualitätsmedium "tageslage.".
 Regeln:
 - Schreibe ausschließlich in natürlichem, sachlichem Deutsch.
 - Erfinde niemals Quellen, URLs, Zitate oder Zahlen.

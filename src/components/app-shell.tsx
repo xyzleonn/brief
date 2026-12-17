@@ -58,7 +58,7 @@ export function AppShell({
             href="/"
             className="inline-flex items-baseline px-2.5 py-1 text-[28px] font-semibold tracking-tight font-editorial"
           >
-            brief<span className="text-[var(--status-update)]">.</span>
+            tageslage<span className="text-[var(--status-update)]">.</span>
           </Link>
 
           <nav aria-label="Hauptnavigation" className="mt-8 space-y-1">
@@ -115,7 +115,7 @@ export function AppShell({
           href="/"
           className="font-editorial text-2xl font-semibold tracking-tight"
         >
-          brief<span className="text-[var(--status-update)]">.</span>
+          tageslage<span className="text-[var(--status-update)]">.</span>
         </Link>
         <div className="flex items-center gap-2">
           <span className="tabular-nums rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">

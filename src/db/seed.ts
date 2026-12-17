@@ -346,7 +346,7 @@ export async function seedDemoBriefingIfEmpty(userId: number): Promise<void> {
       edition: "morning",
       title: "Morgen-Briefing — Vorschau-Ausgabe",
       introSummary:
-        "Diese Vorschau zeigt das redaktionelle Format von brief. Starte in den Einstellungen oder über „Jetzt generieren“ eine Live-Recherche, um echte, tagesaktuelle Quellen auszuwerten.",
+        "Diese Vorschau zeigt das redaktionelle Format von tageslage. Starte in den Einstellungen oder über „Jetzt generieren“ eine Live-Recherche, um echte, tagesaktuelle Quellen auszuwerten.",
       totalReadingMinutes: 4,
       status: "published",
       isDemo: true,
@@ -403,7 +403,7 @@ export async function seedDemoBriefingIfEmpty(userId: number): Promise<void> {
       categorySlug: "deutschland-nrw",
       categoryName: "Deutschland & Nordrhein-Westfalen",
       summary:
-        "brief. bündelt überregionale Meldungen von Tagesschau und Deutschlandfunk mit regionalen Entwicklungen aus Nordrhein-Westfalen und amtlichen Parlamentsdokumenten.",
+        "tageslage. bündelt überregionale Meldungen von Tagesschau und Deutschlandfunk mit regionalen Entwicklungen aus Nordrhein-Westfalen und amtlichen Parlamentsdokumenten.",
       background:
         "Gerade bei landespolitischen Themen und Infrastrukturprojekten in NRW liegen relevante Details oft verteilt zwischen WDR-Berichterstattung, Ministeriumsmitteilungen und Landtagsdrucksachen.",
       whyItMatters:

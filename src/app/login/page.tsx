@@ -38,7 +38,7 @@ export default function LoginPage() {
       <div className="w-full max-w-sm rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-7">
         <div className="mb-6">
           <span className="font-editorial text-3xl font-semibold tracking-tight">
-            brief<span className="text-[var(--status-update)]">.</span>
+            tageslage<span className="text-[var(--status-update)]">.</span>
           </span>
           <p className="mt-2 text-sm text-[var(--text-secondary)]">
             Persönliches Nachrichtenbriefing · Anmeldung

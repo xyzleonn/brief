@@ -50,7 +50,7 @@ export default async function EntdeckenPage() {
       summary: g.summary,
       categorySlug: g.categorySlug,
       categoryName: g.categoryName,
-      sourceName: "brief. Redaktion",
+      sourceName: "tageslage. Redaktion",
       publishedAtMs: g.publishedAt.getTime(),
       publishedLabel: formatGermanShortDateTime(g.publishedAt),
       score: g.significanceScore + 25,

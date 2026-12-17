@@ -40,8 +40,8 @@ export async function POST(request: Request) {
     await sendPushToUser(user.id, {
       title:
         parsed.data.edition === "morning"
-          ? "brief. Morgen-Briefing"
-          : "brief. Abend-Briefing",
+          ? "tageslage. Morgen-Briefing"
+          : "tageslage. Abend-Briefing",
       body: `${result.articlesPublished} neue Entwicklungen wurden veröffentlicht.`,
       url: "/",
     }).catch(() => null);

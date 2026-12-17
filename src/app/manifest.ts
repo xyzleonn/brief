@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "brief. — Persönliches KI-Nachrichtenbriefing",
-    short_name: "brief.",
+    name: "tageslage. — Persönliches KI-Nachrichtenbriefing",
+    short_name: "tageslage.",
     description:
       "Persönliche digitale Zeitung mit automatisierter Quellenrecherche und KI-gestützten Tagesbriefings.",
     start_url: "/",

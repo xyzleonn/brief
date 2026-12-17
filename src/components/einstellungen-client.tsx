@@ -556,7 +556,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
                 Eigene API-Schlüssel (BYOK · optional)
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                Ohne Schlüssel arbeitet brief. im kostenlosen Extraktions-Modus. Hinterlegte Schlüssel werden verschlüsselt gespeichert und niemals im Klartext zurückgesendet.
+                Ohne Schlüssel arbeitet tageslage. im kostenlosen Extraktions-Modus. Hinterlegte Schlüssel werden verschlüsselt gespeichert und niemals im Klartext zurückgesendet.
               </p>
             </div>
 

@@ -23,16 +23,16 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "brief. — Persönliches KI-Nachrichtenbriefing",
-    template: "%s · brief.",
+    default: "tageslage. — Persönliches KI-Nachrichtenbriefing",
+    template: "%s · tageslage.",
   },
   description:
     "Persönliche digitale Zeitung mit automatisierter Quellenrecherche, Faktenabgleich und strukturierten Tagesbriefings.",
-  applicationName: "brief.",
+  applicationName: "tageslage.",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "brief.",
+    title: "tageslage.",
   },
   formatDetection: {
     telephone: false,
