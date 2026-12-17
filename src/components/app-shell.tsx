@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Archive,
   Bookmark,
@@ -48,37 +48,30 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    if (!moreOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMoreOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const dialog = moreDialogRef.current;
+    if (!dialog) return;
+    if (moreOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!moreOpen && dialog.open) {
+      dialog.close();
+    }
   }, [moreOpen]);
 
-  // Support one-click KinoVault-style ?token=tl_... login links
+  // Legacy ?token= links redirect to /konto#token=... (explicit confirmation required,
+  // avoiding silent Login-CSRF / session fixation and stripping token from URL/history).
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const tokenParam = params.get("token");
     if (tokenParam && tokenParam.startsWith("tl_")) {
-      fetch("/api/auth/token/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: tokenParam }),
-      })
-        .then((res) => {
-          if (res.ok) {
-            params.delete("token");
-            const cleanUrl =
-              window.location.pathname +
-              (params.toString() ? `?${params.toString()}` : "");
-            window.history.replaceState({}, "", cleanUrl);
-            router.refresh();
-          }
-        })
-        .catch(() => null);
+      params.delete("token");
+      const cleanUrl =
+        window.location.pathname +
+        (params.toString() ? `?${params.toString()}` : "");
+      window.history.replaceState({}, "", cleanUrl);
+      router.push(`/konto#token=${encodeURIComponent(tokenParam)}`);
     }
   }, [router]);
 
@@ -191,80 +184,86 @@ export function AppShell({
 
       {/* Main Content */}
       <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 pb-24 focus-visible:outline-2 focus-visible:outline-[var(--text-primary)] md:pb-14">
-        <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 md:px-10 md:py-10">
-          {children}
+        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6 sm:px-6 md:px-10 md:py-10">
+          <div className="flex-1">{children}</div>
+          <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4 text-[11px] text-[var(--text-muted)]">
+            <span>tageslage. · Quellenbasierte Nachrichten ohne Paywall-Umgehung</span>
+            <div className="flex items-center gap-3">
+              <Link href="/entdecken" className="hover:text-[var(--text-primary)]">
+                Quellen & Radar
+              </Link>
+              <Link href="/einstellungen" className="hover:text-[var(--text-primary)]">
+                Einstellungen
+              </Link>
+            </div>
+          </footer>
         </div>
       </main>
 
-      {/* Mobile "Mehr" Drawer */}
-      {moreOpen && (
-        <div className="fixed inset-0 z-50 flex items-end md:hidden">
-          <button
-            type="button"
-            aria-label="Menü schließen"
-            onClick={() => setMoreOpen(false)}
-            className="fixed inset-0 bg-black/40 backdrop-blur-[2px]"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Weitere Bereiche"
-            className="pb-safe relative z-10 w-full rounded-t-xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <span className="font-editorial text-lg font-medium">Mehr</span>
-              <button
-                type="button"
-                onClick={() => setMoreOpen(false)}
-                aria-label="Menü schließen"
-                className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="space-y-1">
-              <Link
-                href="/willkommen"
-                onClick={() => setMoreOpen(false)}
-                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-                <span>Themen wählen</span>
-              </Link>
-              <Link
-                href="/konto"
-                onClick={() => setMoreOpen(false)}
-                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
-              >
-                <KeyRound className="h-4 w-4" />
-                <span>{isGuest ? "Sync-Token erstellen" : `Konto · ${userName || "Aktiv"}`}</span>
-              </Link>
-              <Link
-                href="/lesezeichen"
-                onClick={() => setMoreOpen(false)}
-                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
-              >
-                <Bookmark className="h-4 w-4" />
-                <span>Lesezeichen</span>
-              </Link>
-              <Link
-                href="/einstellungen"
-                onClick={() => setMoreOpen(false)}
-                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
-              >
-                <Settings className="h-4 w-4" />
-                <span>Einstellungen & System</span>
-              </Link>
-            </div>
-            <div className="mt-4 flex items-center justify-between border-t border-[var(--border-hairline)] pt-4">
-              <span className="text-xs text-[var(--text-secondary)]">
-                Darstellung
-              </span>
-              <ThemeToggle compact />
-            </div>
+      {/* Mobile "Mehr" Native <dialog> Drawer */}
+      <dialog
+        ref={moreDialogRef}
+        aria-label="Weitere Bereiche"
+        onClose={() => setMoreOpen(false)}
+        onClick={(e) => {
+          if (e.target === moreDialogRef.current) setMoreOpen(false);
+        }}
+        className="m-0 mt-auto w-full max-w-none rounded-t-xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0 text-[var(--text-primary)] backdrop:bg-black/40 backdrop:backdrop-blur-[2px] md:hidden"
+      >
+        <div className="pb-safe p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <span className="font-editorial text-lg font-medium">Mehr</span>
+            <button
+              type="button"
+              onClick={() => setMoreOpen(false)}
+              aria-label="Menü schließen"
+              className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="space-y-1">
+            <Link
+              href="/willkommen"
+              onClick={() => setMoreOpen(false)}
+              className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              <span>Themen wählen</span>
+            </Link>
+            <Link
+              href="/konto"
+              onClick={() => setMoreOpen(false)}
+              className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
+            >
+              <KeyRound className="h-4 w-4" />
+              <span>{isGuest ? "Sync-Token erstellen" : `Konto · ${userName || "Aktiv"}`}</span>
+            </Link>
+            <Link
+              href="/lesezeichen"
+              onClick={() => setMoreOpen(false)}
+              className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
+            >
+              <Bookmark className="h-4 w-4" />
+              <span>Lesezeichen</span>
+            </Link>
+            <Link
+              href="/einstellungen"
+              onClick={() => setMoreOpen(false)}
+              className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
+            >
+              <Settings className="h-4 w-4" />
+              <span>Einstellungen & System</span>
+            </Link>
+          </div>
+          <div className="mt-4 flex items-center justify-between border-t border-[var(--border-hairline)] pt-4">
+            <span className="text-xs text-[var(--text-secondary)]">
+              Darstellung
+            </span>
+            <ThemeToggle compact />
           </div>
         </div>
-      )}
+      </dialog>
 
       {/* Mobile Bottom Navigation */}
       <nav

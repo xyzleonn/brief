@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { formatGermanDateFromKey } from "@/lib/timezone";
 
 export interface ArchiveBriefingItem {
   id: number;
@@ -94,6 +95,7 @@ export function ArchivClient({
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={editionFilter === tab.id}
                 onClick={() => setEditionFilter(tab.id)}
                 className={cn(
                   "rounded px-2.5 py-1 font-medium",
@@ -123,7 +125,7 @@ export function ArchivClient({
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
                 <div className="flex items-center gap-2">
                   <span className="tabular-nums text-xs font-medium text-[var(--text-muted)]">
-                    {b.briefingDate}
+                    {formatGermanDateFromKey(b.briefingDate)}
                   </span>
                   <span>·</span>
                   <span className="text-xs font-semibold uppercase tracking-wider">

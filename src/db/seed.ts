@@ -106,13 +106,13 @@ export const DEFAULT_SOURCES = [
     language: "de",
   },
   {
-    name: "Bundesverfassungsgericht",
-    url: "https://www.bundesverfassungsgericht.de",
+    name: "Bundesregierung",
+    url: "https://www.bundesregierung.de",
     feedUrl:
-      "https://www.bundesverfassungsgericht.de/SiteGlobals/Functions/RSSFeed/DE/RSSNewsfeed/RSSNewsfeed.xml",
+      "https://www.bundesregierung.de/service/rss/breg-de/1151246/feed.xml",
     categorySlug: "politik-weltgeschehen",
     sourceType: "official",
-    credibilityScore: 99,
+    credibilityScore: 98,
     language: "de",
   },
   {
@@ -137,7 +137,7 @@ export const DEFAULT_SOURCES = [
     name: "ComputerBase",
     url: "https://www.computerbase.de",
     feedUrl: "https://www.computerbase.de/rss/news.xml",
-    categorySlug: "gaming",
+    categorySlug: "technologie-programmierung",
     sourceType: "tech",
     credibilityScore: 88,
     language: "de",
@@ -197,12 +197,12 @@ export const DEFAULT_SOURCES = [
     language: "de",
   },
   {
-    name: "Deutschlandfunk Kultur & Gesellschaft",
-    url: "https://www.deutschlandfunkkultur.de",
-    feedUrl: "https://www.deutschlandfunkkultur.de/aktuell-100.rss",
+    name: "Tagesschau Gesellschaft",
+    url: "https://www.tagesschau.de/inland/gesellschaft",
+    feedUrl: "https://www.tagesschau.de/inland/gesellschaft/index~rss2.xml",
     categorySlug: "gesellschaft-psychologie",
     sourceType: "journalism",
-    credibilityScore: 93,
+    credibilityScore: 95,
     language: "de",
   },
 ] as const;
@@ -210,14 +210,52 @@ export const DEFAULT_SOURCES = [
 export async function seedSourcesIfEmpty(): Promise<void> {
   await ensureDatabaseSchema();
   const [{ value }] = await db.select({ value: count() }).from(sources);
-  if (value > 0) return;
-
-  for (const src of DEFAULT_SOURCES) {
+  if (value === 0) {
     await db
       .insert(sources)
-      .values(src)
+      .values([...DEFAULT_SOURCES])
       .onConflictDoNothing({ target: sources.feedUrl });
+    return;
   }
+
+  // Self-heal known broken/moved default RSS endpoints and source categories on existing databases.
+  await Promise.all([
+    db
+      .update(sources)
+      .set({
+        name: "Bundesregierung",
+        url: "https://www.bundesregierung.de",
+        feedUrl:
+          "https://www.bundesregierung.de/service/rss/breg-de/1151246/feed.xml",
+        lastError: null,
+        errorCount: 0,
+      })
+      .where(
+        eq(
+          sources.feedUrl,
+          "https://www.bundesverfassungsgericht.de/SiteGlobals/Functions/RSSFeed/DE/RSSNewsfeed/RSSNewsfeed.xml",
+        ),
+      ),
+    db
+      .update(sources)
+      .set({
+        name: "Tagesschau Gesellschaft",
+        url: "https://www.tagesschau.de/inland/gesellschaft",
+        feedUrl: "https://www.tagesschau.de/inland/gesellschaft/index~rss2.xml",
+        lastError: null,
+        errorCount: 0,
+      })
+      .where(
+        eq(
+          sources.feedUrl,
+          "https://www.deutschlandfunkkultur.de/aktuell-100.rss",
+        ),
+      ),
+    db
+      .update(sources)
+      .set({ categorySlug: "technologie-programmierung" })
+      .where(eq(sources.feedUrl, "https://www.computerbase.de/rss/news.xml")),
+  ]);
 }
 
 export async function seedUserDefaults(userId: number): Promise<void> {
@@ -495,7 +533,11 @@ export async function ensureBootstrapOwner(): Promise<number> {
   }
   await seedSourcesIfEmpty();
 
-  const existing = await db.select({ id: users.id }).from(users).limit(1);
+  const existing = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.role, "owner"))
+    .limit(1);
   if (existing.length > 0) {
     globalForSeed.__briefOwnerId = existing[0].id;
     return existing[0].id;

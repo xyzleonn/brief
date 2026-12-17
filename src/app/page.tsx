@@ -18,6 +18,8 @@ import {
   type BriefingArticleCard,
   type LiveNewsCard,
 } from "@/components/heute-feed";
+import { classifyArticleCategory } from "@/lib/pipeline/classify";
+import { cleanFeedSummary, isSponsoredOrPaywallTitle } from "@/lib/pipeline/rss";
 import { getShellContext } from "@/lib/queries/shell";
 import {
   formatGermanFullDate,
@@ -66,7 +68,7 @@ export default async function HeutePage() {
       .from(rawArticles)
       .leftJoin(sources, eq(rawArticles.sourceId, sources.id))
       .orderBy(desc(rawArticles.publishedAt), desc(rawArticles.fetchedAt))
-      .limit(45),
+      .limit(90),
     db
       .select()
       .from(briefings)
@@ -80,22 +82,25 @@ export default async function HeutePage() {
 
   const catNameMap = new Map(userInterests.map((c) => [c.slug, c.name]));
 
-  const liveItems: LiveNewsCard[] = rawRows.map((r) => {
-    const pub = r.publishedAt ?? new Date();
-    const catSlug = r.categorySlug || "politik-weltgeschehen";
-    return {
-      id: r.id,
-      title: r.title,
-      summary: r.summarySnippet,
-      categorySlug: catSlug,
-      categoryName: catNameMap.get(catSlug) || catSlug,
-      sourceName: r.sourceName || "Quelle",
-      sourceUrl: r.canonicalUrl,
-      language: r.language || "de",
-      publishedAtLabel: formatGermanShortDateTime(pub),
-      publishedAtMs: pub.getTime(),
-    };
-  });
+  const liveItems: LiveNewsCard[] = rawRows
+    .filter((r) => !isSponsoredOrPaywallTitle(r.title))
+    .map((r) => {
+      const pub = r.publishedAt ?? new Date();
+      const summary = cleanFeedSummary(r.summarySnippet, 360);
+      const catSlug = classifyArticleCategory(r.title, summary, r.categorySlug);
+      return {
+        id: r.id,
+        title: r.title,
+        summary,
+        categorySlug: catSlug,
+        categoryName: catNameMap.get(catSlug) || catSlug,
+        sourceName: r.sourceName || "Quelle",
+        sourceUrl: r.canonicalUrl,
+        language: r.language || "de",
+        publishedAtLabel: formatGermanShortDateTime(pub),
+        publishedAtMs: pub.getTime(),
+      };
+    });
 
   const latestBriefings =
     todayBriefings.length > 0
@@ -203,32 +208,48 @@ export default async function HeutePage() {
     .select()
     .from(monitoringTopics)
     .where(
-      and(
-        eq(monitoringTopics.userId, effectiveUserId),
-        eq(monitoringTopics.status, "active"),
-      ),
+      shell.isGuest
+        ? and(
+            eq(monitoringTopics.userId, effectiveUserId),
+            eq(monitoringTopics.status, "active"),
+            eq(monitoringTopics.isDefault, true),
+          )
+        : and(
+            eq(monitoringTopics.userId, effectiveUserId),
+            eq(monitoringTopics.status, "active"),
+          ),
     )
     .orderBy(desc(monitoringTopics.lastChangedAt))
     .limit(4);
 
-  const monitoringItems = [];
-  for (const t of activeTopics) {
-    const [latestEvt] = await db
-      .select({ title: monitoringEvents.title })
-      .from(monitoringEvents)
-      .where(eq(monitoringEvents.topicId, t.id))
-      .orderBy(desc(monitoringEvents.detectedAt))
-      .limit(1);
-
-    monitoringItems.push({
-      id: t.id,
-      title: t.title,
-      lastEventTitle: latestEvt?.title ?? null,
-      lastChangedLabel: t.lastChangedAt
-        ? formatGermanShortDateTime(t.lastChangedAt)
-        : "Aktiv",
-    });
+  const topicIds = activeTopics.map((t) => t.id);
+  const recentEvents =
+    topicIds.length > 0
+      ? await db
+          .select({
+            topicId: monitoringEvents.topicId,
+            title: monitoringEvents.title,
+            detectedAt: monitoringEvents.detectedAt,
+          })
+          .from(monitoringEvents)
+          .where(inArray(monitoringEvents.topicId, topicIds))
+          .orderBy(desc(monitoringEvents.detectedAt))
+      : [];
+  const latestEventByTopic = new Map<number, string>();
+  for (const evt of recentEvents) {
+    if (!latestEventByTopic.has(evt.topicId)) {
+      latestEventByTopic.set(evt.topicId, evt.title);
+    }
   }
+
+  const monitoringItems = activeTopics.map((t) => ({
+    id: t.id,
+    title: t.title,
+    lastEventTitle: latestEventByTopic.get(t.id) ?? null,
+    lastChangedLabel: t.lastChangedAt
+      ? formatGermanShortDateTime(t.lastChangedAt)
+      : "Aktiv",
+  }));
 
   const berlinParts = getBerlinParts();
   const baseGreeting =
@@ -255,6 +276,9 @@ export default async function HeutePage() {
     >
       <HeuteFeed
         isGuest={shell.isGuest}
+        preferredLanguage={
+          ((prefs?.preferredLanguage as "all" | "de" | "en") || "all")
+        }
         dateLabel={formatGermanFullDate()}
         greeting={greeting}
         morningTime={prefs?.morningTime || "08:00"}

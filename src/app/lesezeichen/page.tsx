@@ -1,4 +1,4 @@
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   bookmarks,
@@ -30,7 +30,12 @@ export default async function LesezeichenPage() {
             generatedArticles,
             eq(bookmarks.articleId, generatedArticles.id),
           )
-          .where(eq(bookmarks.userId, shell.user.id))
+          .where(
+            and(
+              eq(bookmarks.userId, shell.user.id),
+              eq(generatedArticles.userId, shell.user.id),
+            ),
+          )
           .orderBy(desc(bookmarks.createdAt))
       : [];
 
@@ -70,6 +75,7 @@ export default async function LesezeichenPage() {
       nextBriefingCountdown={shell.nextBriefingCountdown}
     >
       <LesezeichenClient
+        isGuest={shell.isGuest}
         articles={articles}
         categories={userInterests.map((c) => ({ slug: c.slug, name: c.name }))}
       />

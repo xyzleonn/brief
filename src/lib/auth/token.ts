@@ -1,11 +1,14 @@
 import crypto from "node:crypto";
 import { requireSecret } from "@/lib/security/secrets";
 
-const TOKEN_REGEX = /^tl_[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}$/i;
+// Accepts both 128-bit (8 groups, current) and legacy 64-bit (4 groups) tokens.
+const TOKEN_REGEX =
+  /^tl_(?:[a-f0-9]{4}-){3}[a-f0-9]{4}(?:-(?:[a-f0-9]{4}-){3}[a-f0-9]{4})?$/i;
 
 export function generateSyncToken(): string {
-  const hex = crypto.randomBytes(8).toString("hex");
-  return `tl_${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}`;
+  const hex = crypto.randomBytes(16).toString("hex");
+  const groups = hex.match(/.{1,4}/g) ?? [];
+  return `tl_${groups.join("-")}`;
 }
 
 export function isValidSyncToken(token: string): boolean {

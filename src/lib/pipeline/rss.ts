@@ -3,7 +3,7 @@ import { XMLParser } from "fast-xml-parser";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { rawArticles, sources } from "@/db/schema";
-import { assertSafeExternalUrl, hashUrl, normalizeUrl } from "@/lib/security/ssrf";
+import { assertSafeExternalUrl, hashUrl, normalizeUrl, safeFetchText } from "@/lib/security/ssrf";
 import { sanitizePlainText } from "@/lib/utils";
 
 const xmlParser = new XMLParser({
@@ -80,62 +80,36 @@ async function fetchFeedText(
   feedUrl: string,
   validators: { etag?: string | null; lastModified?: string | null } = {},
 ): Promise<FeedFetchResult> {
-  let current = feedUrl;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    await assertSafeExternalUrl(current);
-    const res = await fetch(current, {
-      headers: {
-        "User-Agent": FEED_USER_AGENT,
-        Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
-        ...(validators.etag ? { "If-None-Match": validators.etag } : {}),
-        ...(validators.lastModified
-          ? { "If-Modified-Since": validators.lastModified }
-          : {}),
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
-    });
+  const res = await safeFetchText(feedUrl, {
+    headers: {
+      "User-Agent": FEED_USER_AGENT,
+      Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
+      ...(validators.etag ? { "If-None-Match": validators.etag } : {}),
+      ...(validators.lastModified
+        ? { "If-Modified-Since": validators.lastModified }
+        : {}),
+    },
+    timeoutMs: 8000,
+    maxBytes: MAX_FEED_BYTES,
+    maxRedirects: MAX_REDIRECTS,
+  });
 
-    if (res.status === 304) {
-      return { notModified: true, text: "", etag: validators.etag ?? null, lastModified: validators.lastModified ?? null };
-    }
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get("location");
-      if (!location) throw new Error(`HTTP ${res.status} ohne Location`);
-      current = new URL(location, current).toString();
-      continue;
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-    const declared = Number(res.headers.get("content-length") ?? 0);
-    if (declared > MAX_FEED_BYTES) throw new Error("Feed zu groß");
-    const etag = res.headers.get("etag");
-    const lastModified = res.headers.get("last-modified");
-    if (!res.body) {
-      return { notModified: false, text: await res.text(), etag, lastModified };
-    }
-
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_FEED_BYTES) {
-        await reader.cancel();
-        throw new Error("Feed zu groß");
-      }
-      chunks.push(value);
-    }
+  if (res.notModified) {
     return {
-      notModified: false,
-      text: new TextDecoder().decode(Buffer.concat(chunks)),
-      etag,
-      lastModified,
+      notModified: true,
+      text: "",
+      etag: res.etag ?? validators.etag ?? null,
+      lastModified: res.lastModified ?? validators.lastModified ?? null,
     };
   }
-  throw new Error("Zu viele Weiterleitungen");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  return {
+    notModified: false,
+    text: res.text,
+    etag: res.etag,
+    lastModified: res.lastModified,
+  };
 }
 
 /** Exponential backoff for sources that keep failing (0 = fetch now). */
@@ -180,6 +154,27 @@ function extractText(val: unknown): string {
   return "";
 }
 
+const AD_OR_PAYWALL_TITLE_RE =
+  /^(?:anzeige|werbung|heise-?angebot|deal|deals|sponsored|partnerangebot|advertorial)\s*[:|\-–—]|^(?:heise\+|golem\s*plus)\s*[|:\-–—]/i;
+
+export function isSponsoredOrPaywallTitle(title: string): boolean {
+  return AD_OR_PAYWALL_TITLE_RE.test(title.trim());
+}
+
+export function cleanFeedSummary(rawText: string, maxLength = 480): string {
+  const cleaned = sanitizePlainText(rawText, maxLength * 2)
+    .replace(/https?:\/\/\S+\.(?:mp4|webm|m3u8|jpg|jpeg|png|webp)\S*/gi, "")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\s*\([^)]{1,45},\s*[^)]{1,45}\)\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (cleaned.length <= maxLength) return cleaned;
+  const cut = cleaned.slice(0, maxLength);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > 120 ? cut.slice(0, lastSpace) : cut).trim()} …`;
+}
+
 export function parseFeedXml(xml: string): ParsedFeedItem[] {
   const parsed = xmlParser.parse(xml) as Record<string, unknown>;
   const items: ParsedFeedItem[] = [];
@@ -189,20 +184,18 @@ export function parseFeedXml(xml: string): ParsedFeedItem[] {
   const channel = rss?.channel as Record<string, unknown> | undefined;
   if (channel?.item) {
     for (const raw of asArray(channel.item as Record<string, unknown>[])) {
-      const title = sanitizePlainText(extractText(raw.title), 300).replace(
-        /^heise\+\s*\|\s*/i,
-        "",
-      );
+      const title = sanitizePlainText(extractText(raw.title), 300);
       const link = extractText(raw.link).trim();
-      if (!title || !link || /^anzeige\s*:/i.test(title)) continue;
+      if (!title || !link || isSponsoredOrPaywallTitle(title)) continue;
       const pubStr = extractText(raw.pubDate || raw["dc:date"]);
       const pubDate = pubStr ? new Date(pubStr) : null;
       const validDate =
         pubDate && !Number.isNaN(pubDate.getTime()) ? pubDate : null;
-      const desc = sanitizePlainText(
-        extractText(raw["content:encoded"] || raw.description),
-        3000,
-      ).replace(/\s*\([^)]{1,45},\s*[^)]{1,45}\)\s*$/g, "");
+      // Prefer concise <description> over full WordPress <content:encoded> HTML dumps
+      const desc = cleanFeedSummary(
+        extractText(raw.description || raw["content:encoded"]),
+        480,
+      );
       const enclosure = raw.enclosure as Record<string, unknown> | undefined;
       const media = raw["media:content"] as Record<string, unknown> | undefined;
       const imageUrl =
@@ -232,15 +225,28 @@ export function parseFeedXml(xml: string): ParsedFeedItem[] {
           "@_href"
         ] || extractText(raw.link);
       const link = typeof altLink === "string" ? altLink.trim() : "";
-      if (!title || !link) continue;
+      if (!title || !link || isSponsoredOrPaywallTitle(title)) continue;
       const pubStr = extractText(raw.updated || raw.published);
       const pubDate = pubStr ? new Date(pubStr) : null;
       const validDate =
         pubDate && !Number.isNaN(pubDate.getTime()) ? pubDate : null;
-      const desc = sanitizePlainText(
+      const desc = cleanFeedSummary(
         extractText(raw.summary || raw.content),
-        3000,
+        480,
       );
+      const enclosureLink = links.find(
+        (l) =>
+          l?.["@_rel"] === "enclosure" &&
+          typeof l?.["@_type"] === "string" &&
+          String(l["@_type"]).startsWith("image/"),
+      );
+      const media = raw["media:content"] as Record<string, unknown> | undefined;
+      const imageUrl =
+        (typeof enclosureLink?.["@_href"] === "string"
+          ? enclosureLink["@_href"]
+          : null) ||
+        (typeof media?.["@_url"] === "string" ? media["@_url"] : null);
+
       items.push({
         title,
         link,
@@ -250,7 +256,7 @@ export function parseFeedXml(xml: string): ParsedFeedItem[] {
           extractText((raw.author as Record<string, unknown> | undefined)?.name),
           120,
         ) || null,
-        imageUrl: null,
+        imageUrl,
       });
     }
   }
@@ -274,19 +280,20 @@ export async function ingestRssSources(limitPerSource = 12): Promise<{
 
   const hostChecks = new Map<string, Promise<boolean>>();
   const isSafeItemUrl = (link: string): Promise<boolean> => {
-    let host: string;
+    let key: string;
     try {
-      host = new URL(link).host;
+      const parsed = new URL(link);
+      key = `${parsed.protocol}//${parsed.host}`;
     } catch {
       return Promise.resolve(false);
     }
-    let check = hostChecks.get(host);
+    let check = hostChecks.get(key);
     if (!check) {
       check = assertSafeExternalUrl(link).then(
         () => true,
         () => false,
       );
-      hostChecks.set(host, check);
+      hostChecks.set(key, check);
     }
     return check;
   };

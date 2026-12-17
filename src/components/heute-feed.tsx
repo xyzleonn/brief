@@ -50,6 +50,7 @@ export interface MonitoringStripItem {
 
 interface HeuteFeedProps {
   isGuest: boolean;
+  preferredLanguage?: "all" | "de" | "en";
   dateLabel: string;
   greeting: string;
   morningTime: string;
@@ -73,6 +74,7 @@ interface HeuteFeedProps {
 
 export function HeuteFeed({
   isGuest,
+  preferredLanguage = "all",
   dateLabel,
   greeting,
   morningTime,
@@ -125,26 +127,17 @@ export function HeuteFeed({
   }, [articles, selectedCategory]);
 
   const filteredLiveItems = useMemo(() => {
-    const isAiItem = (item: LiveNewsCard) =>
-      /\b(ki|künstliche intelligenz|chatgpt|openai|gemini|claude|anthropic|llm|sprachmodell|deepmind|nvidia|ai)\b/i.test(
-        `${item.title} ${item.summary}`,
-      ) || /ki-/i.test(item.title);
-
+    const activeLang = isGuest ? visitorLang : preferredLanguage;
     return liveItems.filter((item) => {
-      if (selectedCategory !== "alle") {
-        const matchesCat =
-          item.categorySlug === selectedCategory ||
-          (selectedCategory === "ki-chatgpt" && isAiItem(item));
-        if (!matchesCat) return false;
+      if (selectedCategory !== "alle" && item.categorySlug !== selectedCategory) {
+        return false;
       }
-      if (isGuest && visitorLang !== "all" && item.language !== visitorLang) {
+      if (activeLang !== "all" && item.language !== activeLang) {
         return false;
       }
       if (isGuest && visitorTopics.length > 0) {
         const slugMatch = visitorTopics.some(
-          (t) =>
-            t.slug === item.categorySlug ||
-            (t.slug === "ki-chatgpt" && isAiItem(item)),
+          (t) => t.slug === item.categorySlug,
         );
         const keywordMatch = visitorTopics.some((t) =>
           `${item.title} ${item.summary}`
@@ -155,7 +148,7 @@ export function HeuteFeed({
       }
       return true;
     });
-  }, [liveItems, selectedCategory, isGuest, visitorLang, visitorTopics]);
+  }, [liveItems, selectedCategory, isGuest, visitorLang, preferredLanguage, visitorTopics]);
 
   const readCount = articles.filter((a) => a.isRead).length;
   const totalCount = articles.length;
@@ -275,7 +268,14 @@ export function HeuteFeed({
             </p>
           ) : (
             <div className="flex flex-1 items-center gap-3">
-              <div className="h-1.5 w-36 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+              <div
+                role="progressbar"
+                aria-label="Lesefortschritt im Briefing"
+                aria-valuemin={0}
+                aria-valuemax={totalCount}
+                aria-valuenow={readCount}
+                className="h-1.5 w-36 overflow-hidden rounded-full bg-[var(--bg-subtle)]"
+              >
                 <div
                   className="h-full bg-[var(--accent-ink)] transition-all duration-300"
                   style={{ width: `${progressPct}%` }}
@@ -450,8 +450,11 @@ export function HeuteFeed({
                   : `Noch kein ${view === "morning" ? "Morgen" : "Abend"}-Briefing für heute`}
               </p>
               <p className="mt-2 text-sm text-[var(--text-secondary)]">
-                Das Abend-Briefing erscheint planmäßig um 20:00 Uhr. Im Tab
-                „Live (24/7)“ laufen alle Meldungen rund um die Uhr.
+                {activeBriefing
+                  ? "Wähle oben eine andere Kategorie oder wechsle zu „Alle Themen“."
+                  : view === "morning"
+                    ? `Das Morgen-Briefing erscheint planmäßig um ${morningTime} Uhr. Im Tab „Live (24/7)“ laufen alle Meldungen rund um die Uhr.`
+                    : `Das Abend-Briefing erscheint planmäßig um ${eveningTime} Uhr. Im Tab „Live (24/7)“ laufen alle Meldungen rund um die Uhr.`}
               </p>
             </section>
           ) : (
@@ -533,7 +536,11 @@ export function HeuteFeed({
                         </span>
                         <span>·</span>
                         <span className="tabular-nums">
-                          {article.readingTimeMinutes} Min.
+                          {article.readingTimeMinutes} Min. Lesezeit
+                        </span>
+                        <span>·</span>
+                        <span className="tabular-nums">
+                          {article.publishedAtLabel}
                         </span>
                         <span>·</span>
                         <span className="font-medium text-[var(--text-primary)]">

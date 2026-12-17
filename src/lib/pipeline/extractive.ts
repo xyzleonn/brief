@@ -30,17 +30,36 @@ function cleanExtractiveNoise(text: string): string {
     .trim();
 }
 
+const GERMAN_ABBREV_RE =
+  /\b(?:z\.\s?B|u\.\s?a|d\.\s?h|bzw|Dr|Prof|Mio|Mrd|Nr|Art|Abs|St|ca|vgl|ggf|inkl|usw|etc|Jan|Feb|Apr|Aug|Sept|Okt|Nov|Dez|Mrz|Str|Tel|Abb|Bd|Hrsg|u\.a|z\.B)\.$/i;
+
 function splitGermanSentences(text: string): string[] {
-  return cleanExtractiveNoise(text)
-    .split(/(?<=[.!?])\s+(?=[A-ZÄÖÜ0-9„"'])/)
-    .map((s) => s.trim())
-    .filter(
-      (s) =>
-        s.length >= 35 &&
-        s.length <= 360 &&
-        !s.endsWith("?") &&
-        !/^(Anzeige|Mehr zum Thema|Lesen Sie auch)\b/i.test(s),
-    );
+  const cleaned = cleanExtractiveNoise(text);
+  const rawParts = cleaned.split(/(?<=[.!?])\s+(?=[A-ZÄÖÜ0-9„"'])/);
+
+  // Merge accidental splits after German abbreviations or ordinal dates (e.g. "17. Dezember")
+  const merged: string[] = [];
+  for (const part of rawParts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      (GERMAN_ABBREV_RE.test(prev) || /\b\d{1,2}\.$/.test(prev))
+    ) {
+      merged[merged.length - 1] = `${prev} ${trimmed}`;
+    } else {
+      merged.push(trimmed);
+    }
+  }
+
+  return merged.filter(
+    (s) =>
+      s.length >= 35 &&
+      s.length <= 360 &&
+      !s.endsWith("?") &&
+      !/^(Anzeige|Werbung|Mehr zum Thema|Lesen Sie auch)\b/i.test(s),
+  );
 }
 
 /**
@@ -125,16 +144,22 @@ export function buildExtractiveArticle(
 
   const whyItMatters =
     sources.length > 1
-      ? `Mehrere unabhängige Quellen (${sources.map((s) => s.publisher).join(", ")}) greifen dieses Thema auf. (Extraktions-Modus ohne KI-Schlüssel aktiv — für eine redaktionelle Synthese eigenen API-Schlüssel oder Ollama in den Einstellungen hinterlegen.)`
-      : `Automatisch nach deinen Prioritäten in „${categoryName}“ ausgewählt. (Extraktions-Modus ohne KI-Schlüssel aktiv.)`;
+      ? `Mehrere unabhängige Quellen (${sources.map((s) => s.publisher).join(", ")}) berichten zeitgleich über dieses Thema im Bereich „${categoryName}“.`
+      : `Relevante aktuelle Meldung im Themenfeld „${categoryName}“, ausgewählt nach Quellenrelevanz und Aktualität.`;
 
-  const confirmedFacts = sources.map(
-    (s) => `${s.publisher}: „${s.title}“`,
-  );
+  const confirmedFacts =
+    topSentences.length > 0
+      ? topSentences.slice(0, 3).map((s) => `${lead.publisher}: ${s}`)
+      : sources.map((s) => `${s.publisher} meldet: „${s.title}“`);
 
-  const remainingUncertainties = [
-    "Automatische Extraktion ohne KI-Synthese: Vollständige Kreuzprüfung und Einordnung stehen bei Bedarf über BYOK oder Ollama bereit.",
-  ];
+  const remainingUncertainties =
+    sources.length > 1
+      ? [
+          "Weiterführende Details und offizielle Stellungnahmen finden sich in den verlinkten Originalquellen.",
+        ]
+      : [
+          "Bisher liegt diese Meldung aus einer einzelnen Quelle vor; unabhängige Bestätigungen stehen ggf. noch aus.",
+        ];
 
   return {
     headline: lead.title,

@@ -12,6 +12,8 @@ import {
   type EncryptedUserApiKeys,
 } from "@/db/schema";
 import { decryptSecret } from "@/lib/security/encryption";
+import { assertSafeExternalUrl } from "@/lib/security/ssrf";
+import { getBerlinMidnightUtc } from "@/lib/timezone";
 
 export interface UserApiKeys {
   gemini?: string;
@@ -111,39 +113,55 @@ export function getProviderAvailability(userKeys?: UserApiKeys): ProviderStatus[
 export function isProviderConfigured(
   provider: ProviderId,
   userKeys?: UserApiKeys,
+  allowServerKeys = true,
 ): boolean {
   switch (provider) {
     case "gemini":
-      return Boolean(userKeys?.gemini || process.env.GOOGLE_GENERATIVE_AI_API_KEY);
+      return Boolean(
+        userKeys?.gemini || (allowServerKeys && process.env.GOOGLE_GENERATIVE_AI_API_KEY),
+      );
     case "openai":
-      return Boolean(userKeys?.openai || process.env.OPENAI_API_KEY);
+      return Boolean(
+        userKeys?.openai || (allowServerKeys && process.env.OPENAI_API_KEY),
+      );
     case "nvidia":
-      return Boolean(userKeys?.nvidia || process.env.NVIDIA_NIM_API_KEY);
+      return Boolean(
+        userKeys?.nvidia || (allowServerKeys && process.env.NVIDIA_NIM_API_KEY),
+      );
     case "openai-compatible":
       return Boolean(
-        (userKeys?.openaiCompatibleBaseUrl || process.env.OPENAI_COMPAT_BASE_URL) &&
-          (userKeys?.openaiCompatibleKey || process.env.OPENAI_COMPAT_API_KEY),
+        (userKeys?.openaiCompatibleBaseUrl ||
+          (allowServerKeys && process.env.OPENAI_COMPAT_BASE_URL)) &&
+          (userKeys?.openaiCompatibleKey ||
+            (allowServerKeys && process.env.OPENAI_COMPAT_API_KEY)),
       );
     case "ollama":
-      return Boolean(userKeys?.ollamaBaseUrl || process.env.OLLAMA_BASE_URL);
+      return Boolean(
+        userKeys?.ollamaBaseUrl || (allowServerKeys && process.env.OLLAMA_BASE_URL),
+      );
   }
 }
 
-function buildLanguageModel(
+async function buildLanguageModel(
   provider: ProviderId,
   model: string,
   userKeys?: UserApiKeys,
-): LanguageModel {
+  allowServerKeys = true,
+): Promise<LanguageModel> {
   switch (provider) {
     case "gemini": {
       const google = createGoogleGenerativeAI({
-        apiKey: userKeys?.gemini || process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+        apiKey:
+          userKeys?.gemini ||
+          (allowServerKeys ? process.env.GOOGLE_GENERATIVE_AI_API_KEY : undefined),
       });
       return google(model);
     }
     case "openai": {
       const openai = createOpenAI({
-        apiKey: userKeys?.openai || process.env.OPENAI_API_KEY,
+        apiKey:
+          userKeys?.openai ||
+          (allowServerKeys ? process.env.OPENAI_API_KEY : undefined),
       });
       return openai(model);
     }
@@ -153,28 +171,38 @@ function buildLanguageModel(
         baseURL:
           process.env.NVIDIA_NIM_BASE_URL ||
           "https://integrate.api.nvidia.com/v1",
-        apiKey: userKeys?.nvidia || process.env.NVIDIA_NIM_API_KEY,
+        apiKey:
+          userKeys?.nvidia ||
+          (allowServerKeys ? process.env.NVIDIA_NIM_API_KEY : undefined),
       });
       return nim(model);
     }
     case "openai-compatible": {
+      const baseURL =
+        userKeys?.openaiCompatibleBaseUrl ||
+        (allowServerKeys ? process.env.OPENAI_COMPAT_BASE_URL : undefined) ||
+        "https://api.openai.com/v1";
+      await assertSafeExternalUrl(baseURL);
       const compat = createOpenAICompatible({
         name: "openai-compatible",
-        baseURL:
-          userKeys?.openaiCompatibleBaseUrl ||
-          process.env.OPENAI_COMPAT_BASE_URL ||
-          "https://api.openai.com/v1",
-        apiKey: userKeys?.openaiCompatibleKey || process.env.OPENAI_COMPAT_API_KEY,
+        baseURL,
+        apiKey:
+          userKeys?.openaiCompatibleKey ||
+          (allowServerKeys ? process.env.OPENAI_COMPAT_API_KEY : undefined),
       });
       return compat(model);
     }
     case "ollama": {
+      const baseURL =
+        userKeys?.ollamaBaseUrl ||
+        (allowServerKeys ? process.env.OLLAMA_BASE_URL : undefined) ||
+        "http://localhost:11434/v1";
+      if (!allowServerKeys) {
+        await assertSafeExternalUrl(baseURL);
+      }
       const ollama = createOpenAICompatible({
         name: "ollama",
-        baseURL:
-          userKeys?.ollamaBaseUrl ||
-          process.env.OLLAMA_BASE_URL ||
-          "http://localhost:11434/v1",
+        baseURL,
         apiKey: "ollama",
       });
       return ollama(model);
@@ -215,8 +243,7 @@ export async function checkDailyBudget(
   dailyTokenLimit: number,
   dailySpendLimitUsd: number,
 ): Promise<{ allowed: boolean; tokensToday: number; spendTodayUsd: number }> {
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
+  const startOfDay = getBerlinMidnightUtc();
 
   const [row] = await db
     .select({
@@ -244,6 +271,7 @@ export async function runStructuredAiTask<T>(opts: {
   task: AiTaskType;
   aiConfig: AiConfig;
   userKeys?: UserApiKeys;
+  allowServerKeys?: boolean;
   schema: z.ZodType<T>;
   system: string;
   prompt: string;
@@ -254,6 +282,7 @@ export async function runStructuredAiTask<T>(opts: {
   provider: ProviderId;
   model: string;
 } | null> {
+  const allowServerKeys = opts.allowServerKeys ?? true;
   const budget = await checkDailyBudget(
     opts.userId,
     opts.dailyTokenLimit ?? 250000,
@@ -266,14 +295,14 @@ export async function runStructuredAiTask<T>(opts: {
   const route = opts.aiConfig[opts.task];
   const candidates: Array<{ provider: ProviderId; model: string }> = [];
 
-  if (isProviderConfigured(route.provider, opts.userKeys)) {
+  if (isProviderConfigured(route.provider, opts.userKeys, allowServerKeys)) {
     candidates.push({ provider: route.provider, model: route.model });
   }
   if (
     route.fallbackProvider &&
     route.fallbackProvider !== "none" &&
     route.fallbackModel &&
-    isProviderConfigured(route.fallbackProvider, opts.userKeys)
+    isProviderConfigured(route.fallbackProvider, opts.userKeys, allowServerKeys)
   ) {
     candidates.push({
       provider: route.fallbackProvider,
@@ -290,7 +319,7 @@ export async function runStructuredAiTask<T>(opts: {
     { provider: "ollama" as const, model: "llama3.2" },
   ]) {
     if (
-      isProviderConfigured(fallback.provider, opts.userKeys) &&
+      isProviderConfigured(fallback.provider, opts.userKeys, allowServerKeys) &&
       !candidates.some((c) => c.provider === fallback.provider)
     ) {
       candidates.push(fallback);
@@ -301,15 +330,21 @@ export async function runStructuredAiTask<T>(opts: {
     return null;
   }
 
+  const maxTotalAttempts = 4;
+  let totalAttempts = 0;
+
   for (const candidate of candidates) {
-    const maxRetries = Math.max(0, Math.min(3, opts.aiConfig.maxRetries ?? 1));
+    const maxRetries = Math.max(0, Math.min(2, opts.aiConfig.maxRetries ?? 1));
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (totalAttempts >= maxTotalAttempts) return null;
+      totalAttempts += 1;
       const started = Date.now();
       try {
-        const model = buildLanguageModel(
+        const model = await buildLanguageModel(
           candidate.provider,
           candidate.model,
           opts.userKeys,
+          allowServerKeys,
         );
         const result = await generateObject({
           model,

@@ -30,17 +30,25 @@ export async function getShellContext(): Promise<ShellContext> {
     .select({ value: count() })
     .from(monitoringTopics)
     .where(
-      and(
-        eq(monitoringTopics.userId, effectiveUserId),
-        eq(monitoringTopics.status, "active"),
-      ),
+      isGuest
+        ? and(
+            eq(monitoringTopics.userId, effectiveUserId),
+            eq(monitoringTopics.status, "active"),
+            eq(monitoringTopics.isDefault, true),
+          )
+        : and(
+            eq(monitoringTopics.userId, effectiveUserId),
+            eq(monitoringTopics.status, "active"),
+          ),
     );
 
-  const [prefs] = await db
-    .select()
-    .from(userPreferences)
-    .where(eq(userPreferences.userId, effectiveUserId))
-    .limit(1);
+  const [prefs] = isGuest
+    ? [undefined]
+    : await db
+        .select()
+        .from(userPreferences)
+        .where(eq(userPreferences.userId, effectiveUserId))
+        .limit(1);
 
   const next = getNextBriefingSchedule(
     new Date(),

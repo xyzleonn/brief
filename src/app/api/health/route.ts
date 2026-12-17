@@ -19,8 +19,10 @@ export async function GET() {
       .limit(1);
 
     const lastAt = last?.completedAt ?? null;
-    // The scheduler ticks every 15 minutes; no completed job for an hour means it is stuck.
-    const stale = lastAt ? Date.now() - lastAt.getTime() > 60 * 60_000 : false;
+    // The scheduler ticks every 15 minutes; no completed job for an hour (or never succeeded while failing) means it is degraded.
+    const stale = lastAt
+      ? Date.now() - lastAt.getTime() > 60 * 60_000
+      : failed > 0;
 
     return NextResponse.json(
       {

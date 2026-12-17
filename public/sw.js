@@ -1,12 +1,18 @@
 // Service worker: caches only static assets. Personalized HTML and API responses are never
 // stored, so one user's pages cannot be served to another from this cache.
-const CACHE_NAME = "tageslage-static-v2";
+const CACHE_NAME = "tageslage-static-v3";
 const OFFLINE_URL = "/offline.html";
-const MAX_ENTRIES = 80;
+const MAX_ENTRIES = 100;
 
-function isStaticAsset(url) {
+function isHashedStaticAsset(url) {
   return (
     url.pathname.startsWith("/_next/static/") ||
+    url.pathname.startsWith("/assets/")
+  );
+}
+
+function isRevalidatedAsset(url) {
+  return (
     url.pathname.startsWith("/icons/") ||
     url.pathname === "/manifest.webmanifest"
   );
@@ -54,8 +60,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static assets: cache-first (fingerprinted file names make this safe).
-  if (isStaticAsset(url)) {
+  // Fingerprinted static assets (Next & Vinext/Vite): cache-first.
+  if (isHashedStaticAsset(url)) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>
@@ -71,6 +77,25 @@ self.addEventListener("fetch", (event) => {
             return response;
           }),
       ),
+    );
+    return;
+  }
+
+  // Unhashed icons & manifest: stale-while-revalidate.
+  if (isRevalidatedAsset(url)) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (response.ok && response.type === "basic") {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+          .catch(() => cached || Response.error());
+        return cached || networkFetch;
+      }),
     );
   }
 });

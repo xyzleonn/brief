@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { interests, users } from "@/db/schema";
+import { interests, sessions, users } from "@/db/schema";
 import {
   ensureBootstrapOwner,
   seedDemoBriefingIfEmpty,
   seedUserDefaults,
 } from "@/db/seed";
-import { createUserSession, getSessionUser } from "@/lib/auth/session";
+import { apiRoute } from "@/lib/api/route";
+import { createUserSession } from "@/lib/auth/session";
 import { generateSyncToken, hashSyncToken } from "@/lib/auth/token";
 import { checkRateLimitPersistent } from "@/lib/security/rate-limit";
 import { getClientIp } from "@/lib/security/client-ip";
@@ -24,6 +25,7 @@ const CreateTokenSchema = z.object({
         priority: z.number().int().min(1).max(10).default(8),
       }),
     )
+    .max(30)
     .optional(),
 });
 
@@ -71,18 +73,30 @@ export async function POST(request: Request) {
       .where(eq(interests.userId, user.id));
 
     for (const item of existing) {
-      await db
-        .update(interests)
-        .set({ enabled: selectedSlugs.has(item.slug) })
-        .where(eq(interests.id, item.id));
+      const shouldEnable = selectedSlugs.has(item.slug);
+      if (item.enabled !== shouldEnable) {
+        await db
+          .update(interests)
+          .set({ enabled: shouldEnable })
+          .where(eq(interests.id, item.id));
+      }
     }
 
     const existingSlugs = new Set(existing.map((e) => e.slug));
     let sortIdx = existing.length;
+    const toInsert: Array<{
+      userId: number;
+      slug: string;
+      name: string;
+      priority: number;
+      sortOrder: number;
+      enabled: boolean;
+    }> = [];
     for (const custom of parsed.data.selectedTopics) {
-      const slug = custom.slug || slugify(custom.name);
-      if (!existingSlugs.has(slug)) {
-        await db.insert(interests).values({
+      const slug = (custom.slug || slugify(custom.name)).trim();
+      if (slug && !existingSlugs.has(slug)) {
+        existingSlugs.add(slug);
+        toInsert.push({
           userId: user.id,
           slug,
           name: custom.name,
@@ -92,6 +106,9 @@ export async function POST(request: Request) {
         });
       }
     }
+    if (toInsert.length > 0) {
+      await db.insert(interests).values(toInsert).onConflictDoNothing();
+    }
   }
 
   await seedDemoBriefingIfEmpty(user.id);
@@ -100,19 +117,21 @@ export async function POST(request: Request) {
   return NextResponse.json({ token, user }, { status: 201 });
 }
 
-export async function PATCH() {
-  const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Nicht angemeldet." }, { status: 401 });
-  }
+export const PATCH = apiRoute(
+  { rateLimit: { bucket: "token-rotate", limit: 5 } },
+  async ({ user }) => {
+    const token = generateSyncToken();
+    const tokenHash = hashSyncToken(token);
 
-  const token = generateSyncToken();
-  const tokenHash = hashSyncToken(token);
+    await db
+      .update(users)
+      .set({ tokenHash, updatedAt: new Date() })
+      .where(eq(users.id, user.id));
 
-  await db
-    .update(users)
-    .set({ tokenHash, updatedAt: new Date() })
-    .where(eq(users.id, user.id));
+    // Revoke all existing sessions and issue a fresh session for the current device
+    await db.delete(sessions).where(eq(sessions.userId, user.id));
+    await createUserSession(user.id);
 
-  return NextResponse.json({ token });
-}
+    return NextResponse.json({ token });
+  },
+);

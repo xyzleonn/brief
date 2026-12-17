@@ -1,19 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   Bell,
   Download,
+  KeyRound,
   Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
 import type { AiConfig } from "@/db/schema";
 import type { ProviderStatus } from "@/lib/ai/providers";
-import { cn } from "@/lib/utils";
+import { cn, slugify } from "@/lib/utils";
 import { ThemeToggle } from "./theme-toggle";
 
 interface InterestItem {
@@ -46,6 +48,8 @@ interface ResearchRunItem {
 }
 
 interface EinstellungenProps {
+  isGuest: boolean;
+  isOwner: boolean;
   initialInterests: InterestItem[];
   initialMorningTime: string;
   initialEveningTime: string;
@@ -67,6 +71,30 @@ interface EinstellungenProps {
 
 type TabId = "interessen" | "zeitplan" | "ki" | "darstellung" | "system";
 
+const RUN_TYPE_LABELS: Record<string, string> = {
+  morning_briefing: "Morgen-Briefing",
+  evening_briefing: "Abend-Briefing",
+  rss_ingest: "RSS-Abruf",
+  monitoring_check: "Monitoring-Prüfung",
+};
+
+const RUN_STATUS_LABELS: Record<string, string> = {
+  completed: "Abgeschlossen",
+  running: "Läuft",
+  failed: "Fehlgeschlagen",
+};
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(new ArrayBuffer(rawData.length));
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 export function EinstellungenClient(props: EinstellungenProps) {
   const router = useRouter();
   const [tab, setTab] = useState<TabId>("interessen");
@@ -79,6 +107,44 @@ export function EinstellungenClient(props: EinstellungenProps) {
   );
   const [newCatName, setNewCatName] = useState("");
 
+  // Load locally saved visitor topics in guest mode
+  useEffect(() => {
+    if (!props.isGuest) return;
+    try {
+      const raw = localStorage.getItem("tageslage_visitor_topics");
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Array<{
+        slug: string;
+        name: string;
+        priority?: number;
+      }>;
+      if (!Array.isArray(saved) || saved.length === 0) return;
+      const savedSlugs = new Set(saved.map((s) => s.slug));
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setInterestList((prev) => {
+        const updated = prev.map((item) => ({
+          ...item,
+          enabled: savedSlugs.has(item.slug),
+        }));
+        const existingSlugs = new Set(updated.map((u) => u.slug));
+        for (const s of saved) {
+          if (!existingSlugs.has(s.slug)) {
+            updated.push({
+              slug: s.slug,
+              name: s.name,
+              priority: s.priority ?? 7,
+              sortOrder: updated.length,
+              enabled: true,
+            });
+          }
+        }
+        return updated;
+      });
+    } catch {
+      // Ignore storage errors
+    }
+  }, [props.isGuest]);
+
   // Schedule & Limits
   const [morningTime, setMorningTime] = useState(props.initialMorningTime);
   const [eveningTime, setEveningTime] = useState(props.initialEveningTime);
@@ -90,6 +156,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
   const [aiConfig, setAiConfig] = useState<AiConfig>(props.initialAiConfig);
   const [byokGemini, setByokGemini] = useState("");
   const [byokOpenai, setByokOpenai] = useState("");
+  const [byokNvidia, setByokNvidia] = useState("");
   const [byokCompatUrl, setByokCompatUrl] = useState("");
   const [byokCompatKey, setByokCompatKey] = useState("");
   const [byokOllamaUrl, setByokOllamaUrl] = useState("");
@@ -104,7 +171,10 @@ export function EinstellungenClient(props: EinstellungenProps) {
   // Manual generation
   const [generating, setGenerating] = useState(false);
 
-  async function savePayload(payload: Record<string, unknown>, msg: string) {
+  async function savePayload(
+    payload: Record<string, unknown>,
+    msg: string,
+  ): Promise<boolean> {
     setSaving(true);
     setNotice(null);
     try {
@@ -116,13 +186,38 @@ export function EinstellungenClient(props: EinstellungenProps) {
       if (!res.ok) {
         const d = (await res.json().catch(() => ({}))) as { error?: string };
         setNotice(d.error || "Fehler beim Speichern.");
-        return;
+        return false;
       }
       setNotice(msg);
       router.refresh();
+      return true;
+    } catch {
+      setNotice("Verbindungsfehler beim Speichern.");
+      return false;
     } finally {
       setSaving(false);
     }
+  }
+
+  function saveInterests() {
+    if (props.isGuest) {
+      const active = interestList
+        .filter((i) => i.enabled)
+        .map((i) => ({ slug: i.slug, name: i.name, priority: i.priority }));
+      try {
+        localStorage.setItem("tageslage_visitor_topics", JSON.stringify(active));
+        setNotice(
+          "Interessen lokal in diesem Browser gespeichert. Für Geräte-Sync einen Sync-Token erstellen.",
+        );
+      } catch {
+        setNotice("Lokaler Speicher ist nicht verfügbar.");
+      }
+      return;
+    }
+    void savePayload(
+      { interests: interestList },
+      "Kategorien und Prioritäten gespeichert.",
+    );
   }
 
   function moveInterest(index: number, delta: -1 | 1) {
@@ -136,13 +231,17 @@ export function EinstellungenClient(props: EinstellungenProps) {
   function addCategory() {
     const name = newCatName.trim();
     if (!name) return;
+    const base = slugify(name) || `thema-${interestList.length + 1}`;
+    let uniqueSlug = base;
+    let suffix = 2;
+    const existing = new Set(interestList.map((i) => i.slug));
+    while (existing.has(uniqueSlug)) {
+      uniqueSlug = `${base}-${suffix++}`;
+    }
     setInterestList([
       ...interestList,
       {
-        slug: name
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, ""),
+        slug: uniqueSlug,
         name,
         priority: 6,
         sortOrder: interestList.length,
@@ -153,36 +252,52 @@ export function EinstellungenClient(props: EinstellungenProps) {
   }
 
   async function handleEnablePush() {
-    if (!props.vapidPublicKey) {
+    if (props.isGuest) {
       setNotice(
-        "Web Push benötigt NEXT_PUBLIC_VAPID_PUBLIC_KEY & VAPID_PRIVATE_KEY in .env.",
+        "Für Push-Benachrichtigungen bitte zuerst unter „Konto“ einen Sync-Token erstellen.",
       );
+      return;
+    }
+    if (!props.vapidPublicKey) {
+      setNotice("Web Push ist auf dieser Instanz derzeit nicht aktiviert.");
       return;
     }
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
       setNotice("Web Push wird von diesem Browser nicht unterstützt.");
       return;
     }
-    const perm = await Notification.requestPermission();
-    if (perm !== "granted") {
-      setNotice("Benachrichtigungs-Berechtigung nicht erteilt.");
-      return;
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setNotice("Benachrichtigungs-Berechtigung wurde nicht erteilt.");
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(props.vapidPublicKey),
+      });
+      const res = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sub.toJSON()),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        setNotice(d.error || "Push-Anmeldung konnte nicht gespeichert werden.");
+        return;
+      }
+      setNotice("Web Push Benachrichtigungen aktiviert.");
+    } catch {
+      setNotice("Web Push konnte in diesem Browser nicht eingerichtet werden.");
     }
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: props.vapidPublicKey,
-    });
-    const json = sub.toJSON();
-    await fetch("/api/push/subscribe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(json),
-    });
-    setNotice("Web Push Benachrichtigungen aktiviert.");
   }
 
   async function triggerBriefing(edition: "morning" | "evening") {
+    if (props.isGuest) {
+      setNotice("Bitte erstelle zuerst einen Sync-Token, um eigene Briefings zu generieren.");
+      return;
+    }
     setGenerating(true);
     setNotice(null);
     try {
@@ -198,7 +313,8 @@ export function EinstellungenClient(props: EinstellungenProps) {
         );
         router.refresh();
       } else {
-        setNotice("Briefing-Generierung fehlgeschlagen.");
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        setNotice(d.error || "Briefing-Generierung fehlgeschlagen.");
       }
     } finally {
       setGenerating(false);
@@ -225,17 +341,18 @@ export function EinstellungenClient(props: EinstellungenProps) {
           </h1>
         </div>
 
-        <div className="no-scrollbar flex gap-5 overflow-x-auto text-xs font-medium">
+        <div className="scroll-fade-x no-scrollbar flex gap-5 overflow-x-auto pr-6 text-xs font-medium">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
+              aria-pressed={tab === t.id}
               onClick={() => {
                 setTab(t.id);
                 setNotice(null);
               }}
               className={cn(
-                "shrink-0 pb-1.5 border-b-2 transition-colors",
+                "shrink-0 whitespace-nowrap pb-1.5 border-b-2 transition-colors",
                 tab === t.id
                   ? "border-[var(--text-primary)] text-[var(--text-primary)]"
                   : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]",
@@ -247,8 +364,30 @@ export function EinstellungenClient(props: EinstellungenProps) {
         </div>
       </header>
 
+      {props.isGuest && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-3 text-xs">
+          <p className="text-[var(--text-secondary)]">
+            <strong className="font-medium text-[var(--text-primary)]">
+              Besucher-Modus:
+            </strong>{" "}
+            Interessen & Darstellung werden lokal gespeichert. Für Zeitpläne,
+            eigene KI-Schlüssel und Geräte-Sync benötigst du einen Sync-Token.
+          </p>
+          <Link
+            href="/konto"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--accent-ink)] px-3 py-1.5 font-medium text-[var(--accent-ink-fg)] hover:opacity-90"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>Sync-Token erstellen</span>
+          </Link>
+        </div>
+      )}
+
       {notice && (
-        <div role="status" className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-primary)]">
+        <div
+          role="status"
+          className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-primary)]"
+        >
           {notice}
         </div>
       )}
@@ -261,13 +400,20 @@ export function EinstellungenClient(props: EinstellungenProps) {
               type="text"
               value={newCatName}
               onChange={(e) => setNewCatName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addCategory();
+                }
+              }}
+              aria-label="Neue Kategorie hinzufügen"
               placeholder="Neue Kategorie hinzufügen …"
               className="flex-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-sm outline-none focus:border-[var(--text-primary)]"
             />
             <button
               type="button"
               onClick={addCategory}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium hover:bg-[var(--bg-subtle)]"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium hover:bg-[var(--bg-subtle)]"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Hinzufügen</span>
@@ -278,10 +424,11 @@ export function EinstellungenClient(props: EinstellungenProps) {
             {interestList.map((item, idx) => (
               <div
                 key={`${item.slug}-${idx}`}
-                className="flex flex-wrap items-center justify-between gap-3 p-3.5"
+                className="flex flex-col gap-2.5 p-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                   <input
+                    id={`cat-enabled-${idx}`}
                     type="checkbox"
                     checked={item.enabled}
                     aria-label={`${item.name} aktivieren`}
@@ -291,13 +438,22 @@ export function EinstellungenClient(props: EinstellungenProps) {
                       setInterestList(next);
                     }}
                   />
-                  <span className="text-sm font-medium">{item.name}</span>
+                  <label
+                    htmlFor={`cat-enabled-${idx}`}
+                    className="truncate text-sm font-medium"
+                  >
+                    {item.name}
+                  </label>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <label className="text-xs text-[var(--text-muted)]">
-                    Priorität:
+                <div className="flex items-center justify-between gap-2 pl-6 sm:justify-end sm:pl-0">
+                  <label
+                    htmlFor={`cat-prio-${idx}`}
+                    className="inline-flex items-center text-xs text-[var(--text-muted)]"
+                  >
+                    <span>Priorität:</span>
                     <input
+                      id={`cat-prio-${idx}`}
                       type="number"
                       min={1}
                       max={10}
@@ -316,32 +472,34 @@ export function EinstellungenClient(props: EinstellungenProps) {
                       className="ml-1.5 w-12 rounded border border-[var(--border-hairline)] bg-[var(--bg-page)] px-1.5 py-0.5 text-center text-xs tabular-nums"
                     />
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => moveInterest(idx, -1)}
-                    aria-label="Nach oben"
-                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => moveInterest(idx, 1)}
-                    aria-label="Nach unten"
-                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setInterestList(interestList.filter((_, i) => i !== idx))
-                    }
-                    aria-label="Entfernen"
-                    className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--status-alert)]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => moveInterest(idx, -1)}
+                      aria-label={`${item.name} nach oben`}
+                      className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveInterest(idx, 1)}
+                      aria-label={`${item.name} nach unten`}
+                      className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInterestList(interestList.filter((_, i) => i !== idx))
+                      }
+                      aria-label={`${item.name} entfernen`}
+                      className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--status-alert)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -350,15 +508,14 @@ export function EinstellungenClient(props: EinstellungenProps) {
           <button
             type="button"
             disabled={saving}
-            onClick={() =>
-              savePayload(
-                { interests: interestList },
-                "Kategorien und Prioritäten gespeichert.",
-              )
-            }
+            onClick={saveInterests}
             className="rounded-md bg-[var(--accent-ink)] px-4 py-2 text-xs font-medium text-[var(--accent-ink-fg)] disabled:opacity-50"
           >
-            {saving ? "Speichere …" : "Interessen speichern"}
+            {saving
+              ? "Speichere …"
+              : props.isGuest
+                ? "Interessen lokal speichern"
+                : "Interessen speichern"}
           </button>
         </section>
       )}
@@ -372,40 +529,55 @@ export function EinstellungenClient(props: EinstellungenProps) {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              <label
+                htmlFor="morning-time"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
                 Morgen-Briefing
               </label>
               <input
+                id="morning-time"
                 type="time"
+                disabled={props.isGuest}
                 value={morningTime}
                 onChange={(e) => setMorningTime(e.target.value)}
-                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm tabular-nums"
+                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm tabular-nums disabled:opacity-60"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              <label
+                htmlFor="evening-time"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
                 Abend-Briefing
               </label>
               <input
+                id="evening-time"
                 type="time"
+                disabled={props.isGuest}
                 value={eveningTime}
                 onChange={(e) => setEveningTime(e.target.value)}
-                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm tabular-nums"
+                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm tabular-nums disabled:opacity-60"
               />
             </div>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              <label
+                htmlFor="research-depth"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
                 Recherchetiefe
               </label>
               <select
+                id="research-depth"
+                disabled={props.isGuest}
                 value={depth}
                 onChange={(e) =>
                   setDepth(e.target.value as "lean" | "balanced" | "deep")
                 }
-                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm disabled:opacity-60"
               >
                 <option value="lean">Sparsam (RSS-Fokus)</option>
                 <option value="balanced">Ausgewogen</option>
@@ -413,35 +585,45 @@ export function EinstellungenClient(props: EinstellungenProps) {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              <label
+                htmlFor="token-limit"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
                 Tages-Tokenlimit
               </label>
               <input
+                id="token-limit"
                 type="number"
+                disabled={props.isGuest}
                 value={tokenLimit}
                 onChange={(e) => setTokenLimit(Number(e.target.value))}
-                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm tabular-nums"
+                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm tabular-nums disabled:opacity-60"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              <label
+                htmlFor="spend-limit"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
                 Tages-Budget (USD)
               </label>
               <input
+                id="spend-limit"
                 type="number"
                 step="0.25"
+                disabled={props.isGuest}
                 value={spendLimit}
                 onChange={(e) => setSpendLimit(Number(e.target.value))}
-                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm tabular-nums"
+                className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3 py-2 text-sm tabular-nums disabled:opacity-60"
               />
             </div>
           </div>
 
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || props.isGuest}
             onClick={() =>
-              savePayload(
+              void savePayload(
                 {
                   morningTime,
                   eveningTime,
@@ -452,7 +634,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
                 "Zeitplan und Kostenlimits gespeichert.",
               )
             }
-            className="rounded-md bg-[var(--accent-ink)] px-4 py-2 text-xs font-medium text-[var(--accent-ink-fg)]"
+            className="rounded-md bg-[var(--accent-ink)] px-4 py-2 text-xs font-medium text-[var(--accent-ink-fg)] disabled:opacity-50"
           >
             Speichern
           </button>
@@ -462,19 +644,24 @@ export function EinstellungenClient(props: EinstellungenProps) {
       {/* TAB 3: KI-Modelle */}
       {tab === "ki" && (
         <section className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             {props.providers.map((p) => (
               <div
                 key={p.id}
-                className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3"
+                className="flex items-center justify-between gap-3 px-4 py-3"
               >
-                <div>
+                <div className="min-w-0">
                   <p className="text-sm font-medium">{p.label}</p>
-                  <p className="text-xs text-[var(--text-muted)]">{p.note}</p>
+                  <p className="truncate text-xs text-[var(--text-muted)]">
+                    {p.id === "ollama" && !p.configured
+                      ? "Nur für selbst gehostete Instanzen oder öffentlichen Tunnel"
+                      : p.note}
+                  </p>
                 </div>
                 <span
+                  aria-label={p.configured ? "Konfiguriert" : "Nicht konfiguriert"}
                   className={cn(
-                    "h-2.5 w-2.5 rounded-full",
+                    "h-2.5 w-2.5 shrink-0 rounded-full",
                     p.configured
                       ? "bg-[var(--status-new)]"
                       : "bg-[var(--border-hairline)]",
@@ -499,8 +686,15 @@ export function EinstellungenClient(props: EinstellungenProps) {
                   key={task.key}
                   className="grid gap-2 border-b border-[var(--border-hairline)] pb-3 last:border-b-0 last:pb-0 sm:grid-cols-3 sm:items-center"
                 >
-                  <span className="text-xs font-medium">{task.label}</span>
+                  <label
+                    htmlFor={`ai-provider-${task.key}`}
+                    className="text-xs font-medium"
+                  >
+                    {task.label}
+                  </label>
                   <select
+                    id={`ai-provider-${task.key}`}
+                    disabled={props.isGuest}
                     value={route.provider}
                     onChange={(e) =>
                       setAiConfig({
@@ -511,16 +705,18 @@ export function EinstellungenClient(props: EinstellungenProps) {
                         },
                       })
                     }
-                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 text-xs"
+                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 text-xs disabled:opacity-60"
                   >
                     <option value="gemini">Google Gemini</option>
                     <option value="openai">OpenAI</option>
                     <option value="nvidia">NVIDIA NIM</option>
                     <option value="openai-compatible">OpenAI-kompatibel</option>
-                    <option value="ollama">Ollama (Lokal)</option>
+                    <option value="ollama">Ollama (Self-Hosted)</option>
                   </select>
                   <input
                     type="text"
+                    aria-label={`${task.label} Modell`}
+                    disabled={props.isGuest}
                     value={route.model}
                     onChange={(e) =>
                       setAiConfig({
@@ -528,7 +724,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
                         [task.key]: { ...route, model: e.target.value },
                       })
                     }
-                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs"
+                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
                   />
                 </div>
               );
@@ -536,14 +732,14 @@ export function EinstellungenClient(props: EinstellungenProps) {
 
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || props.isGuest}
               onClick={() =>
-                savePayload(
+                void savePayload(
                   { aiConfig },
                   "KI-Modellrouting gespeichert.",
                 )
               }
-              className="mt-2 rounded-md bg-[var(--accent-ink)] px-4 py-2 text-xs font-medium text-[var(--accent-ink-fg)]"
+              className="mt-2 rounded-md bg-[var(--accent-ink)] px-4 py-2 text-xs font-medium text-[var(--accent-ink-fg)] disabled:opacity-50"
             >
               Modell-Konfiguration speichern
             </button>
@@ -562,92 +758,171 @@ export function EinstellungenClient(props: EinstellungenProps) {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                <label
+                  htmlFor="byok-gemini"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
                   Google Gemini API Key
                 </label>
                 <input
+                  id="byok-gemini"
                   type="password"
+                  disabled={props.isGuest}
                   placeholder="AIza… (leer lassen = unverändert)"
                   value={byokGemini}
                   onChange={(e) => setByokGemini(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs"
+                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                <label
+                  htmlFor="byok-openai"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
                   OpenAI API Key
                 </label>
                 <input
+                  id="byok-openai"
                   type="password"
+                  disabled={props.isGuest}
                   placeholder="sk-… (leer lassen = unverändert)"
                   value={byokOpenai}
                   onChange={(e) => setByokOpenai(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs"
+                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                <label
+                  htmlFor="byok-nvidia"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  NVIDIA NIM API Key
+                </label>
+                <input
+                  id="byok-nvidia"
+                  type="password"
+                  disabled={props.isGuest}
+                  placeholder="nvapi-… (leer lassen = unverändert)"
+                  value={byokNvidia}
+                  onChange={(e) => setByokNvidia(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="byok-compat-url"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
                   OpenRouter / Groq Base-URL
                 </label>
                 <input
+                  id="byok-compat-url"
                   type="url"
+                  disabled={props.isGuest}
                   placeholder="https://openrouter.ai/api/v1"
                   value={byokCompatUrl}
                   onChange={(e) => setByokCompatUrl(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs"
+                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                <label
+                  htmlFor="byok-compat-key"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
                   OpenRouter / Groq API Key
                 </label>
                 <input
+                  id="byok-compat-key"
                   type="password"
+                  disabled={props.isGuest}
                   placeholder="sk-or-…"
                   value={byokCompatKey}
                   onChange={(e) => setByokCompatKey(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs"
+                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
                 />
               </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  Lokales Ollama (Base-URL)
+              <div>
+                <label
+                  htmlFor="byok-ollama"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  Ollama Base-URL (Self-Hosted)
                 </label>
                 <input
+                  id="byok-ollama"
                   type="url"
-                  placeholder="http://localhost:11434/v1"
+                  disabled={props.isGuest}
+                  placeholder="https://ollama.example.com/v1"
                   value={byokOllamaUrl}
                   onChange={(e) => setByokOllamaUrl(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs"
+                  className="mt-1 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
                 />
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => {
-                const byokKeys: Record<string, string> = {};
-                if (byokGemini.trim()) byokKeys.gemini = byokGemini.trim();
-                if (byokOpenai.trim()) byokKeys.openai = byokOpenai.trim();
-                if (byokCompatUrl.trim())
-                  byokKeys.openaiCompatibleBaseUrl = byokCompatUrl.trim();
-                if (byokCompatKey.trim())
-                  byokKeys.openaiCompatibleKey = byokCompatKey.trim();
-                if (byokOllamaUrl.trim())
-                  byokKeys.ollamaBaseUrl = byokOllamaUrl.trim();
-                savePayload(
-                  { byokKeys },
-                  "Persönliche API-Schlüssel verschlüsselt gespeichert.",
-                );
-                setByokGemini("");
-                setByokOpenai("");
-                setByokCompatKey("");
-              }}
-              className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-4 py-2 text-xs font-medium hover:bg-[var(--bg-subtle)]"
-            >
-              BYOK-Schlüssel speichern
-            </button>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={saving || props.isGuest}
+                onClick={async () => {
+                  const byokKeys: Record<string, string> = {};
+                  if (byokGemini.trim()) byokKeys.gemini = byokGemini.trim();
+                  if (byokOpenai.trim()) byokKeys.openai = byokOpenai.trim();
+                  if (byokNvidia.trim()) byokKeys.nvidia = byokNvidia.trim();
+                  if (byokCompatUrl.trim())
+                    byokKeys.openaiCompatibleBaseUrl = byokCompatUrl.trim();
+                  if (byokCompatKey.trim())
+                    byokKeys.openaiCompatibleKey = byokCompatKey.trim();
+                  if (byokOllamaUrl.trim())
+                    byokKeys.ollamaBaseUrl = byokOllamaUrl.trim();
+
+                  if (Object.keys(byokKeys).length === 0) {
+                    setNotice("Bitte mindestens einen Schlüssel oder Endpunkt eintragen.");
+                    return;
+                  }
+
+                  const ok = await savePayload(
+                    { byokKeys },
+                    "Persönliche API-Schlüssel verschlüsselt gespeichert.",
+                  );
+                  if (ok) {
+                    setByokGemini("");
+                    setByokOpenai("");
+                    setByokNvidia("");
+                    setByokCompatKey("");
+                  }
+                }}
+                className="rounded-md bg-[var(--accent-ink)] px-4 py-2 text-xs font-medium text-[var(--accent-ink-fg)] disabled:opacity-50"
+              >
+                BYOK-Schlüssel speichern
+              </button>
+
+              {!props.isGuest && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    void savePayload(
+                      {
+                        byokKeys: {
+                          gemini: "",
+                          openai: "",
+                          nvidia: "",
+                          openaiCompatibleKey: "",
+                          openaiCompatibleBaseUrl: "",
+                          ollamaBaseUrl: "",
+                        },
+                      },
+                      "Alle gespeicherten BYOK-Schlüssel entfernt.",
+                    )
+                  }
+                  className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-3.5 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--status-alert)] disabled:opacity-50"
+                >
+                  Alle Schlüssel entfernen
+                </button>
+              )}
+            </div>
           </div>
         </section>
       )}
@@ -675,10 +950,15 @@ export function EinstellungenClient(props: EinstellungenProps) {
             <button
               type="button"
               onClick={handleEnablePush}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-subtle)]"
+              disabled={props.isGuest || !props.vapidPublicKey}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
               <Bell className="h-3.5 w-3.5" />
-              <span>Push aktivieren</span>
+              <span>
+                {!props.vapidPublicKey
+                  ? "Push nicht aktiviert"
+                  : "Push aktivieren"}
+              </span>
             </button>
           </div>
 
@@ -686,16 +966,27 @@ export function EinstellungenClient(props: EinstellungenProps) {
             <div>
               <p className="text-sm font-medium">Eigene Daten exportieren</p>
               <p className="text-xs text-[var(--text-secondary)]">
-                Vollständiger JSON-Export aller Briefings, Lesezeichen und Einstellungen.
+                Vollständiger JSON-Export deiner Briefings, Lesezeichen und Einstellungen (ohne API-Schlüssel).
               </p>
             </div>
-            <a
-              href="/api/user/export"
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-subtle)]"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>JSON-Export</span>
-            </a>
+            {props.isGuest ? (
+              <Link
+                href="/konto"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>Sync-Token erforderlich</span>
+              </Link>
+            ) : (
+              <a
+                href="/api/user/export"
+                download
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-subtle)]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>JSON-Export</span>
+              </a>
+            )}
           </div>
         </section>
       )}
@@ -704,7 +995,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
       {tab === "system" && (
         <section className="space-y-6">
           {/* Manual Trigger & Usage Metrics */}
-          <div className="grid gap-3 sm:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
             <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
               <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                 Tokens heute
@@ -742,7 +1033,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={generating}
+              disabled={generating || props.isGuest}
               onClick={() => triggerBriefing("morning")}
               className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-ink)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink-fg)] disabled:opacity-50"
             >
@@ -753,7 +1044,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
             </button>
             <button
               type="button"
-              disabled={generating}
+              disabled={generating || props.isGuest}
               onClick={() => triggerBriefing("evening")}
               className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
@@ -761,130 +1052,148 @@ export function EinstellungenClient(props: EinstellungenProps) {
             </button>
           </div>
 
-          {/* Sources Health + Add Source */}
-          <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Quellen-Status ({props.sources.length})
-            </h2>
+          {/* Owner-only Sources Health & Research Runs */}
+          {props.isOwner ? (
+            <>
+              <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Quellen-Status ({props.sources.length})
+                </h2>
 
-            <div className="grid gap-2 sm:grid-cols-3">
-              <input
-                type="text"
-                placeholder="Name (z. B. Netzpolitik)"
-                value={newSourceName}
-                onChange={(e) => setNewSourceName(e.target.value)}
-                className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 text-xs"
-              />
-              <input
-                type="url"
-                placeholder="RSS-Feed-URL (https://…)"
-                value={newSourceUrl}
-                onChange={(e) => setNewSourceUrl(e.target.value)}
-                className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 text-xs"
-              />
-              <div className="flex gap-2">
-                <select
-                  value={newSourceCat}
-                  onChange={(e) => setNewSourceCat(e.target.value)}
-                  className="flex-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2 py-1.5 text-xs"
-                >
-                  {interestList.map((c) => (
-                    <option key={c.slug} value={c.slug}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!newSourceName || !newSourceUrl) return;
-                    savePayload(
-                      {
-                        newSource: {
-                          name: newSourceName,
-                          feedUrl: newSourceUrl,
-                          categorySlug: newSourceCat,
-                        },
-                      },
-                      "Quelle hinzugefügt.",
-                    );
-                    setNewSourceName("");
-                    setNewSourceUrl("");
-                  }}
-                  className="rounded-md border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-subtle)]"
-                >
-                  +
-                </button>
-              </div>
-            </div>
-
-            <div className="divide-y divide-[var(--border-hairline)] text-xs">
-              {props.sources.map((s) => (
-                <div
-                  key={s.id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2.5"
-                >
-                  <div className="min-w-0">
-                    <span className="font-medium text-[var(--text-primary)]">
-                      {s.name}
-                    </span>
-                    <span className="ml-2 text-[var(--text-muted)]">
-                      {s.lastFetchedLabel}
-                    </span>
-                    {s.lastError && (
-                      <p className="text-[var(--status-alert)]">
-                        {s.lastError}
-                      </p>
-                    )}
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    aria-label="Quellenname"
+                    placeholder="Name (z. B. Netzpolitik)"
+                    value={newSourceName}
+                    onChange={(e) => setNewSourceName(e.target.value)}
+                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="url"
+                    aria-label="RSS-Feed-URL"
+                    placeholder="RSS-Feed-URL (https://…)"
+                    value={newSourceUrl}
+                    onChange={(e) => setNewSourceUrl(e.target.value)}
+                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2.5 py-1.5 text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <select
+                      aria-label="Kategorie der neuen Quelle"
+                      value={newSourceCat}
+                      onChange={(e) => setNewSourceCat(e.target.value)}
+                      className="flex-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-2 py-1.5 text-xs"
+                    >
+                      {interestList.map((c) => (
+                        <option key={c.slug} value={c.slug}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      aria-label="Quelle hinzufügen"
+                      onClick={async () => {
+                        if (!newSourceName || !newSourceUrl) return;
+                        const ok = await savePayload(
+                          {
+                            newSource: {
+                              name: newSourceName,
+                              feedUrl: newSourceUrl,
+                              categorySlug: newSourceCat,
+                            },
+                          },
+                          "Quelle hinzugefügt.",
+                        );
+                        if (ok) {
+                          setNewSourceName("");
+                          setNewSourceUrl("");
+                        }
+                      }}
+                      className="rounded-md border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                    >
+                      +
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      savePayload(
-                        { toggleSourceId: s.id },
-                        `Quelle ${s.name} aktualisiert.`,
-                      )
-                    }
-                    className="rounded border border-[var(--border-hairline)] px-2 py-0.5 text-[11px]"
-                  >
-                    {s.active ? "Aktiv" : "Deaktiviert"}
-                  </button>
                 </div>
-              ))}
-            </div>
-          </div>
 
-          {/* Research Runs */}
-          <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Letzte Recherche-Läufe
-            </h2>
-            {props.runs.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)]">
-                Noch keine Läufe protokolliert.
-              </p>
-            ) : (
-              <div className="divide-y divide-[var(--border-hairline)] text-xs">
-                {props.runs.map((r) => (
-                  <div
-                    key={r.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2"
-                  >
-                    <div>
-                      <span className="font-medium">{r.runType}</span>
-                      <span className="ml-2 text-[var(--text-muted)] tabular-nums">
-                        {r.startedAtLabel}
-                      </span>
+                <div className="divide-y divide-[var(--border-hairline)] text-xs">
+                  {props.sources.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium text-[var(--text-primary)]">
+                          {s.name}
+                        </span>
+                        <span className="ml-2 text-[var(--text-muted)] tabular-nums">
+                          {s.lastFetchedLabel}
+                        </span>
+                        {s.lastError && (
+                          <p className="text-[var(--status-alert)]">
+                            {s.lastError}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void savePayload(
+                            { toggleSourceId: s.id },
+                            `Quelle ${s.name} aktualisiert.`,
+                          )
+                        }
+                        className="rounded border border-[var(--border-hairline)] px-2 py-0.5 text-[11px]"
+                      >
+                        {s.active ? "Aktiv" : "Deaktiviert"}
+                      </button>
                     </div>
-                    <div className="tabular-nums text-[var(--text-secondary)]">
-                      {r.status} · {r.articlesDiscovered} entdeckt ·{" "}
-                      {r.articlesPublished} veröffentlicht
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            )}
-          </div>
+
+              <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Letzte Recherche-Läufe
+                </h2>
+                {props.runs.length === 0 ? (
+                  <p className="text-xs text-[var(--text-muted)]">
+                    Noch keine Läufe protokolliert.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--border-hairline)] text-xs">
+                    {props.runs.map((r) => (
+                      <div
+                        key={r.id}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2"
+                      >
+                        <div>
+                          <span className="font-medium">
+                            {RUN_TYPE_LABELS[r.runType] || r.runType}
+                          </span>
+                          <span className="ml-2 text-[var(--text-muted)] tabular-nums">
+                            {r.startedAtLabel}
+                          </span>
+                        </div>
+                        <div className="tabular-nums text-[var(--text-secondary)]">
+                          {RUN_STATUS_LABELS[r.status] || r.status} ·{" "}
+                          {r.articlesDiscovered} entdeckt ·{" "}
+                          {r.articlesPublished} veröffentlicht
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-xs text-[var(--text-secondary)]">
+              Globale RSS-Quellen und System-Logs werden zentral vom
+              Instanz-Betreiber verwaltet. Deine persönliche KI-Nutzung und
+              Briefing-Steuerung sind oben sichtbar.
+            </div>
+          )}
         </section>
       )}
     </div>

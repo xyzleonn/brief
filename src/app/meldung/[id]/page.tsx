@@ -5,6 +5,8 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import { db } from "@/db";
 import { interests, rawArticles, sources } from "@/db/schema";
 import { AppShell } from "@/components/app-shell";
+import { ArticleActions } from "@/components/article-actions";
+import { classifyArticleCategory } from "@/lib/pipeline/classify";
 import { buildExtractiveArticle } from "@/lib/pipeline/extractive";
 import { extractArticleContent } from "@/lib/pipeline/firecrawl";
 import { getShellContext } from "@/lib/queries/shell";
@@ -34,6 +36,7 @@ export default async function MeldungDetailPage({
       publishedAt: rawArticles.publishedAt,
       summarySnippet: rawArticles.summarySnippet,
       extractedContent: rawArticles.extractedContent,
+      extractionMethod: rawArticles.extractionMethod,
       sourceName: sources.name,
       sourceType: sources.sourceType,
       categorySlug: sources.categorySlug,
@@ -53,18 +56,26 @@ export default async function MeldungDetailPage({
     .from(interests)
     .where(eq(interests.userId, shell.effectiveUserId));
   const catMap = new Map(userInterests.map((c) => [c.slug, c.name]));
+  const classifiedSlug = classifyArticleCategory(
+    row.title,
+    row.summarySnippet,
+    row.categorySlug,
+  );
   const categoryName =
-    catMap.get(row.categorySlug || "") ||
-    row.categorySlug ||
-    "Nachrichten";
+    catMap.get(classifiedSlug) || classifiedSlug || "Nachrichten";
 
   // Extract and cache full article text (without AI) if only RSS snippet exists
   const fullContent =
-    row.extractedContent.length > 400
+    row.extractionMethod !== "rss" && row.extractedContent.length > 400
       ? row.extractedContent
-      : await extractArticleContent(row.id).catch(
-          () => row.summarySnippet || row.title,
-        );
+      : await extractArticleContent(row.id, {
+          id: row.id,
+          title: row.title,
+          canonicalUrl: row.canonicalUrl,
+          summarySnippet: row.summarySnippet,
+          extractedContent: row.extractedContent,
+          extractionMethod: row.extractionMethod,
+        }).catch(() => row.summarySnippet || row.title);
 
   const publisher = row.sourceName || "Originalquelle";
   const extractive = buildExtractiveArticle(
@@ -94,7 +105,7 @@ export default async function MeldungDetailPage({
     >
       <article className="mx-auto max-w-[68ch] space-y-8">
         {/* Top Navigation */}
-        <div className="flex items-center justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">
           <Link
             href="/"
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -103,15 +114,35 @@ export default async function MeldungDetailPage({
             <span>Zurück zu Live (24/7)</span>
           </Link>
 
-          <a
-            href={row.canonicalUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          >
-            <span>Original öffnen</span>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            <ArticleActions
+              articleId={row.id}
+              headline={row.title}
+              initialBookmarked={false}
+              isGuest={shell.isGuest}
+              kind="live"
+              localMeta={{
+                key: `live-${row.id}`,
+                href: `/meldung/${row.id}`,
+                headline: row.title,
+                summary: extractive.summary,
+                categorySlug: classifiedSlug,
+                categoryName,
+                readingTimeMinutes: readingMinutes,
+                publishedLabel: formatGermanShortDateTime(publishedAt),
+              }}
+            />
+
+            <a
+              href={row.canonicalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <span>Original öffnen</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
         </div>
 
         {/* Header */}

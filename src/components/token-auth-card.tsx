@@ -2,22 +2,50 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { ArrowRight, Check, Copy, KeyRound } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  KeyRound,
+  LogOut,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 
 export function TokenAuthCard({
   initialMode = "create",
+  currentUser = null,
 }: {
   initialMode?: "create" | "login";
+  currentUser?: { name: string; role: string } | null;
 }) {
   const router = useRouter();
   const [mode, setMode] = useState<"create" | "login">(initialMode);
   const [name, setName] = useState("");
   const [inputToken, setInputToken] = useState("");
+  const [hashHint, setHashHint] = useState(false);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Read #token=tl_... from URL fragment (never sent to servers/logs) and require explicit user confirmation
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const hash = window.location.hash;
+    if (!hash || !hash.includes("token=")) return;
+    const params = new URLSearchParams(hash.slice(1));
+    const tokenFromHash = params.get("token");
+    if (tokenFromHash && tokenFromHash.startsWith("tl_")) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setInputToken(tokenFromHash);
+      setMode("login");
+      setHashHint(true);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -77,9 +105,57 @@ export function TokenAuthCard({
     }
   }
 
+  async function handleRotateToken() {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/token", { method: "PATCH" });
+      const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.token) {
+        setError(data.error || "Token konnte nicht erneuert werden.");
+        return;
+      }
+      setCreatedToken(data.token);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLogout() {
+    setLoading(true);
+    setError(null);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      router.push("/");
+      router.refresh();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteAccount() {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/user/account", { method: "DELETE" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(data.error || "Konto konnte nicht gelöscht werden.");
+        return;
+      }
+      router.push("/");
+      router.refresh();
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function copyTokenAndLink() {
     if (!createdToken) return;
-    const loginUrl = `${window.location.origin}/?token=${encodeURIComponent(createdToken)}`;
+    const loginUrl = `${window.location.origin}/konto#token=${encodeURIComponent(createdToken)}`;
     await navigator.clipboard
       .writeText(`Sync-Token: ${createdToken}\nLogin-Link: ${loginUrl}`)
       .catch(() => null);
@@ -100,7 +176,7 @@ export function TokenAuthCard({
           <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
             Ohne E-Mail und Passwort: Mit diesem Token kannst du deine Themen,
             Lesezeichen und Monitoring-Aufträge auf jedem Gerät synchronisieren.
-            Bitte sicher abspeichern.
+            Bitte sicher abspeichern — er wird nur einmal angezeigt.
           </p>
         </div>
 
@@ -108,7 +184,7 @@ export function TokenAuthCard({
           <p className="text-[11px] font-medium text-[var(--text-muted)]">
             Sync-Token
           </p>
-          <p className="mt-1 select-all font-mono text-sm font-semibold tracking-wide text-[var(--text-primary)]">
+          <p className="mt-1 select-all break-all font-mono text-xs font-semibold tracking-wide text-[var(--text-primary)]">
             {createdToken}
           </p>
         </div>
@@ -135,15 +211,114 @@ export function TokenAuthCard({
           <button
             type="button"
             onClick={() => {
-              router.push("/willkommen");
+              router.push(currentUser ? "/" : "/willkommen");
               router.refresh();
             }}
             className="inline-flex items-center justify-center gap-2 rounded-md bg-[var(--accent-ink)] px-4 py-2.5 text-xs font-medium text-[var(--accent-ink-fg)] hover:opacity-90"
           >
-            <span>Weiter zum Themen-Picker</span>
+            <span>{currentUser ? "Zur Startseite" : "Weiter zum Themen-Picker"}</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
+      </div>
+    );
+  }
+
+  // Signed-in account management view (unless user arrived via #token= link to switch account)
+  if (currentUser && !hashHint) {
+    return (
+      <div className="w-full max-w-md rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-7 space-y-6">
+        <div>
+          <Link
+            href="/"
+            className="font-editorial text-3xl font-semibold tracking-tight"
+          >
+            tageslage<span className="text-[var(--status-update)]">.</span>
+          </Link>
+          <h1 className="mt-3 font-editorial text-xl font-medium">
+            Aktives Sync-Konto
+          </h1>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+            Angemeldet als{" "}
+            <strong className="font-medium text-[var(--text-primary)]">
+              {currentUser.name}
+            </strong>
+            {currentUser.role === "owner" ? " (System-Owner)" : ""}.
+          </p>
+        </div>
+
+        {error && (
+          <p role="alert" className="text-xs text-[var(--status-alert)]">
+            {error}
+          </p>
+        )}
+
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleRotateToken}
+            className="flex w-full items-center justify-center gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] px-4 py-2.5 text-xs font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Neuen Sync-Token erzeugen (andere Geräte abmelden)</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleLogout}
+            className="flex w-full items-center justify-center gap-2 rounded-md bg-[var(--accent-ink)] px-4 py-2.5 text-xs font-medium text-[var(--accent-ink-fg)] hover:opacity-90 disabled:opacity-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Auf diesem Gerät abmelden</span>
+          </button>
+        </div>
+
+        {currentUser.role !== "owner" && (
+          <div className="border-t border-[var(--border-hairline)] pt-4 space-y-2.5">
+            {!confirmDelete ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--status-alert)] hover:underline"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Konto und alle gespeicherten Daten löschen</span>
+              </button>
+            ) : (
+              <div className="space-y-2 rounded-md border border-[var(--status-alert)]/40 bg-[var(--bg-page)] p-3">
+                <p className="text-xs text-[var(--text-primary)]">
+                  Wirklich unwiderruflich löschen? Alle Briefings, Lesezeichen,
+                  Monitoring-Themen und Einstellungen werden entfernt.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleDeleteAccount}
+                    className="rounded-md bg-[var(--status-alert)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                  >
+                    Endgültig löschen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="rounded-md border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium"
+                  >
+                    Abbrechen
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <p className="text-center text-xs text-[var(--text-muted)]">
+          <Link href="/" className="hover:text-[var(--text-primary)] hover:underline">
+            Zurück zu Heute
+          </Link>
+        </p>
       </div>
     );
   }
@@ -165,9 +340,11 @@ export function TokenAuthCard({
       <div className="mb-5 grid grid-cols-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 text-xs font-medium">
         <button
           type="button"
+          aria-pressed={mode === "create"}
           onClick={() => {
             setMode("create");
             setError(null);
+            setHashHint(false);
           }}
           className={
             mode === "create"
@@ -179,6 +356,7 @@ export function TokenAuthCard({
         </button>
         <button
           type="button"
+          aria-pressed={mode === "login"}
           onClick={() => {
             setMode("login");
             setError(null);
@@ -213,7 +391,9 @@ export function TokenAuthCard({
           </div>
 
           {error && (
-            <p className="text-xs text-[var(--status-alert)]">{error}</p>
+            <p role="alert" className="text-xs text-[var(--status-alert)]">
+              {error}
+            </p>
           )}
 
           <button
@@ -226,6 +406,13 @@ export function TokenAuthCard({
         </form>
       ) : (
         <form onSubmit={handleLogin} className="space-y-4">
+          {hashHint && (
+            <div className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+              Sync-Token aus dem Link übernommen. Bitte bestätige die Anmeldung
+              bewusst über den Button unten.
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="sync-token"
@@ -241,14 +428,16 @@ export function TokenAuthCard({
                 required
                 value={inputToken}
                 onChange={(e) => setInputToken(e.target.value)}
-                placeholder="tl_xxxx-xxxx-xxxx-xxxx"
+                placeholder="tl_xxxx-xxxx-xxxx-xxxx…"
                 className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-page)] py-2 pl-9 pr-3 font-mono text-sm outline-none focus:border-[var(--text-primary)]"
               />
             </div>
           </div>
 
           {error && (
-            <p className="text-xs text-[var(--status-alert)]">{error}</p>
+            <p role="alert" className="text-xs text-[var(--status-alert)]">
+              {error}
+            </p>
           )}
 
           <button

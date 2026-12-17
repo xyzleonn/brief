@@ -19,8 +19,10 @@ export interface MonitoringTopicCard {
 
 export function MonitoringClient({
   topics,
+  isGuest = false,
 }: {
   topics: MonitoringTopicCard[];
+  isGuest?: boolean;
 }) {
   const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -94,14 +96,24 @@ export function MonitoringClient({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => dialogRef.current?.showModal()}
-          className="inline-flex items-center gap-1.5 self-start rounded-md bg-[var(--accent-ink)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink-fg)] transition-opacity hover:opacity-90"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>Neues Thema</span>
-        </button>
+        {isGuest ? (
+          <Link
+            href="/konto"
+            className="inline-flex shrink-0 items-center gap-1.5 self-start whitespace-nowrap rounded-md bg-[var(--accent-ink)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink-fg)] transition-opacity hover:opacity-90"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Mit Sync-Token anlegen</span>
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={() => dialogRef.current?.showModal()}
+            className="inline-flex shrink-0 items-center gap-1.5 self-start whitespace-nowrap rounded-md bg-[var(--accent-ink)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink-fg)] transition-opacity hover:opacity-90"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Neues Thema</span>
+          </button>
+        )}
       </header>
 
       {/* Status Filter */}
@@ -182,7 +194,11 @@ export function MonitoringClient({
               </p>
 
               <div className="mt-3 flex items-center gap-4 text-xs text-[var(--text-muted)] tabular-nums">
-                <span>{t.eventCount} dokumentierte Ereignisse</span>
+                <span>
+                  {t.eventCount === 1
+                    ? "1 dokumentiertes Ereignis"
+                    : `${t.eventCount} dokumentierte Ereignisse`}
+                </span>
                 <span>·</span>
                 <span>Zuletzt geprüft: {t.lastCheckedLabel}</span>
               </div>
@@ -198,9 +214,9 @@ export function MonitoringClient({
         className="m-auto w-[min(92vw,34rem)] rounded-lg p-6 shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
-          <h1 id="new-topic-title" className="font-editorial text-xl font-medium">
+          <h2 id="new-topic-title" className="font-editorial text-xl font-medium">
             Neues Monitoring-Thema
-          </h1>
+          </h2>
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}

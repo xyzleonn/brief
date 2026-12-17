@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { readingHistory } from "@/db/schema";
+import { generatedArticles, readingHistory } from "@/db/schema";
 import { apiRoute, jsonError, parseId } from "@/lib/api/route";
 
 const ReadSchema = z.object({
@@ -15,39 +15,43 @@ export const POST = apiRoute<{ id: string }>(
     const articleId = parseId(params.id);
     if (!articleId) return jsonError("Ungültige Artikel-ID.", 400);
 
-    const body = await request.json().catch(() => ({}));
-    const parsed = ReadSchema.safeParse(body);
-    const progress = parsed.success ? parsed.data.readProgress : 100;
-
-    const existing = await db
-      .select()
-      .from(readingHistory)
+    const [ownedArticle] = await db
+      .select({ id: generatedArticles.id })
+      .from(generatedArticles)
       .where(
         and(
-          eq(readingHistory.userId, user.id),
-          eq(readingHistory.articleId, articleId),
+          eq(generatedArticles.id, articleId),
+          eq(generatedArticles.userId, user.id),
         ),
       )
       .limit(1);
 
-    if (existing.length > 0) {
-      await db
-        .update(readingHistory)
-        .set({
-          readProgress: progress,
-          completedAt: progress >= 90 ? new Date() : existing[0].completedAt,
-          lastReadAt: new Date(),
-        })
-        .where(eq(readingHistory.id, existing[0].id));
-    } else {
-      await db.insert(readingHistory).values({
+    if (!ownedArticle) {
+      return jsonError("Artikel nicht gefunden.", 404);
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const parsed = ReadSchema.safeParse(body);
+    const progress = parsed.success ? parsed.data.readProgress : 100;
+    const now = new Date();
+
+    await db
+      .insert(readingHistory)
+      .values({
         userId: user.id,
         articleId,
         readProgress: progress,
-        completedAt: progress >= 90 ? new Date() : null,
-        lastReadAt: new Date(),
+        completedAt: progress >= 90 ? now : null,
+        lastReadAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [readingHistory.userId, readingHistory.articleId],
+        set: {
+          readProgress: progress,
+          completedAt: progress >= 90 ? now : undefined,
+          lastReadAt: now,
+        },
       });
-    }
 
     return NextResponse.json({ ok: true, readProgress: progress });
   },

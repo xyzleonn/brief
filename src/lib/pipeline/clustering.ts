@@ -68,6 +68,7 @@ export function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
 
 export interface ClusterableArticle {
   id: number;
+  sourceId?: number | null;
   title: string;
   summarySnippet: string;
   categorySlug: string;
@@ -108,7 +109,7 @@ export function clusterArticles(
 
     if (bestCluster) {
       bestCluster.articles.push(item);
-      for (const t of tokens) bestCluster.tokens.add(t);
+      // Keep seed tokens frozen to prevent cluster topic drift
     } else {
       clusters.push({ tokens, articles: [item] });
     }
@@ -126,7 +127,10 @@ export function clusterArticles(
       );
       const ageHours = Math.max(0.5, (now - newestMs) / 3_600_000);
       const freshnessScore = Math.max(10, 100 - ageHours * 3.5);
-      const multiSourceBonus = Math.min(25, (c.articles.length - 1) * 10);
+      const distinctSources = new Set(
+        c.articles.map((a) => a.sourceId ?? a.id),
+      ).size;
+      const multiSourceBonus = Math.min(25, Math.max(0, distinctSources - 1) * 10);
       const priorityBonus = lead.priorityWeight * 4;
 
       const importanceScore = Math.round(

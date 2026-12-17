@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { count, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { monitoringTopics } from "@/db/schema";
-import { getSessionUser } from "@/lib/auth/session";
+import { apiRoute, jsonError } from "@/lib/api/route";
 import { slugify } from "@/lib/utils";
+
+const MAX_TOPICS_PER_USER = 20;
 
 const CreateTopicSchema = z.object({
   title: z.string().min(3).max(140),
@@ -16,53 +18,58 @@ const CreateTopicSchema = z.object({
   notifyOnChange: z.boolean().default(true),
 });
 
-export async function GET() {
-  const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Nicht angemeldet." }, { status: 401 });
-  }
+export const GET = apiRoute(
+  { rateLimit: { bucket: "monitoring-list", limit: 60 } },
+  async ({ user }) => {
+    const topics = await db
+      .select()
+      .from(monitoringTopics)
+      .where(eq(monitoringTopics.userId, user.id))
+      .orderBy(desc(monitoringTopics.isDefault), desc(monitoringTopics.updatedAt));
 
-  const topics = await db
-    .select()
-    .from(monitoringTopics)
-    .where(eq(monitoringTopics.userId, user.id))
-    .orderBy(desc(monitoringTopics.isDefault), desc(monitoringTopics.updatedAt));
+    return NextResponse.json({ topics });
+  },
+);
 
-  return NextResponse.json({ topics });
-}
+export const POST = apiRoute(
+  { rateLimit: { bucket: "monitoring-create", limit: 15 } },
+  async ({ request, user }) => {
+    const body = await request.json().catch(() => null);
+    const parsed = CreateTopicSchema.safeParse(body);
+    if (!parsed.success) {
+      return jsonError("Ungültige Eingaben für Monitoring-Thema.", 400);
+    }
 
-export async function POST(request: Request) {
-  const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Nicht angemeldet." }, { status: 401 });
-  }
+    const [{ value: existingCount }] = await db
+      .select({ value: count() })
+      .from(monitoringTopics)
+      .where(eq(monitoringTopics.userId, user.id));
 
-  const body = await request.json().catch(() => null);
-  const parsed = CreateTopicSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Ungültige Eingaben für Monitoring-Thema." },
-      { status: 400 },
-    );
-  }
+    if (existingCount >= MAX_TOPICS_PER_USER) {
+      return jsonError(
+        `Maximal ${MAX_TOPICS_PER_USER} Monitoring-Themen pro Konto erlaubt.`,
+        400,
+      );
+    }
 
-  const slug = `${slugify(parsed.data.title)}-${Date.now().toString(36)}`;
-  const [topic] = await db
-    .insert(monitoringTopics)
-    .values({
-      userId: user.id,
-      slug,
-      title: parsed.data.title,
-      instructions: parsed.data.instructions,
-      checkFrequencyMinutes: parsed.data.checkFrequencyMinutes,
-      keywords: parsed.data.keywords,
-      preferredSources: parsed.data.preferredSources,
-      relevanceThreshold: parsed.data.relevanceThreshold,
-      notifyOnChange: parsed.data.notifyOnChange,
-      status: "active",
-      previousSummary: "Thema neu angelegt. Erste Prüfung ausstehend.",
-    })
-    .returning();
+    const slug = `${slugify(parsed.data.title)}-${Date.now().toString(36)}`;
+    const [topic] = await db
+      .insert(monitoringTopics)
+      .values({
+        userId: user.id,
+        slug,
+        title: parsed.data.title,
+        instructions: parsed.data.instructions,
+        checkFrequencyMinutes: parsed.data.checkFrequencyMinutes,
+        keywords: parsed.data.keywords,
+        preferredSources: parsed.data.preferredSources,
+        relevanceThreshold: parsed.data.relevanceThreshold,
+        notifyOnChange: parsed.data.notifyOnChange,
+        status: "active",
+        previousSummary: "Thema neu angelegt. Erste Prüfung ausstehend.",
+      })
+      .returning();
 
-  return NextResponse.json({ topic }, { status: 201 });
-}
+    return NextResponse.json({ topic }, { status: 201 });
+  },
+);

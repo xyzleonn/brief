@@ -35,6 +35,14 @@ export const metadata: Metadata = {
     statusBarStyle: "default",
     title: "tageslage.",
   },
+  icons: {
+    icon: [
+      { url: "/icons/icon.svg", type: "image/svg+xml" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   formatDetection: {
     telephone: false,
   },
@@ -69,7 +77,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="min-h-full antialiased selection:bg-zinc-900 selection:text-zinc-50 dark:selection:bg-zinc-100 dark:selection:text-zinc-950">
+      <body className="min-h-full antialiased">
         <a href="#main-content" className="skip-link">
           Zum Inhalt springen
         </a>

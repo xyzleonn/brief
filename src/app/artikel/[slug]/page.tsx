@@ -89,6 +89,18 @@ export default async function ArticleDetailPage({
             articleId={article.id}
             headline={article.headline}
             initialBookmarked={Boolean(bookmarkRow)}
+            isGuest={shell.isGuest}
+            kind="briefing"
+            localMeta={{
+              key: `briefing-${article.id}`,
+              href: `/artikel/${article.slug}`,
+              headline: article.headline,
+              summary: article.summary,
+              categorySlug: article.categorySlug,
+              categoryName: article.categoryName,
+              readingTimeMinutes: article.readingTimeMinutes,
+              publishedLabel: formatGermanShortDateTime(article.publishedAt),
+            }}
           />
         </div>
 

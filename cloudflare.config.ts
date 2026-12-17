@@ -14,7 +14,15 @@ export default defineConfig(({ mode }) => ({
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",
-      runWorkerFirst: ["/*", "!/_next/static/*", "!/*/_next/static/*", "!/icons/*", "!/offline.html"],
+      runWorkerFirst: [
+        "/*",
+        "!/_next/static/*",
+        "!/*/_next/static/*",
+        "!/assets/*",
+        "!/icons/*",
+        "!/offline.html",
+        "!/sw.js",
+      ],
     },
     env: {
       ASSETS: bindings.assets(),

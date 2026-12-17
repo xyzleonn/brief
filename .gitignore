@@ -49,3 +49,6 @@ next-env.d.ts
 .vinext/
 .cloudflare/
 .neon
+
+# macOS / iCloud Drive conflict duplicates
+* [0-9].*

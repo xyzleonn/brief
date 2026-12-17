@@ -84,9 +84,20 @@ export function formatGermanTime(date: Date | string): string {
   }).format(d);
 }
 
+export function formatGermanDateFromKey(dateKey: string): string {
+  const m = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return dateKey;
+  return `${m[3]}.${m[2]}.${m[1]}`;
+}
+
+export function getBerlinMidnightUtc(now: Date = new Date()): Date {
+  const parts = getBerlinParts(now);
+  return berlinWallClockToUtc(parts.year, parts.month, parts.day, 0, 0);
+}
+
 /**
  * Resolves a wall-clock time in Europe/Berlin (handling CET/CEST DST transitions)
- * into an exact UTC Date instance.
+ * into an exact UTC Date instance using a two-pass offset refinement.
  */
 export function berlinWallClockToUtc(
   year: number,
@@ -95,21 +106,26 @@ export function berlinWallClockToUtc(
   hour: number,
   minute: number,
 ): Date {
-  // Initial guess in UTC, then adjust by the offset observed in Europe/Berlin
-  const guess = new Date(Date.UTC(year, month - 1, day, hour, minute, 0, 0));
-  const actual = getBerlinParts(guess);
-  const actualAsUtc = Date.UTC(
-    actual.year,
-    actual.month - 1,
-    actual.day,
-    actual.hour,
-    actual.minute,
-    0,
-    0,
-  );
   const targetAsUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-  const diffMs = targetAsUtc - actualAsUtc;
-  return new Date(guess.getTime() + diffMs);
+  let candidate = new Date(targetAsUtc);
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    const actual = getBerlinParts(candidate);
+    const actualAsUtc = Date.UTC(
+      actual.year,
+      actual.month - 1,
+      actual.day,
+      actual.hour,
+      actual.minute,
+      0,
+      0,
+    );
+    const diffMs = targetAsUtc - actualAsUtc;
+    if (diffMs === 0) break;
+    candidate = new Date(candidate.getTime() + diffMs);
+  }
+
+  return candidate;
 }
 
 export function getNextBriefingSchedule(
@@ -151,13 +167,14 @@ export function getNextBriefingSchedule(
     edition = "evening";
     scheduledAt = todayEvening;
   } else {
-    const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-    const tParts = getBerlinParts(tomorrow);
+    const nextCalendarDay = new Date(
+      Date.UTC(parts.year, parts.month - 1, parts.day + 1),
+    );
     edition = "morning";
     scheduledAt = berlinWallClockToUtc(
-      tParts.year,
-      tParts.month,
-      tParts.day,
+      nextCalendarDay.getUTCFullYear(),
+      nextCalendarDay.getUTCMonth() + 1,
+      nextCalendarDay.getUTCDate(),
       Number.isFinite(mH) ? mH : 8,
       Number.isFinite(mM) ? mM : 0,
     );

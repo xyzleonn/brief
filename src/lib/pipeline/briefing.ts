@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { and, desc, eq, gte } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -14,11 +15,13 @@ import {
   sources,
   storyClusters,
   userPreferences,
+  users,
 } from "@/db/schema";
 import { decryptUserApiKeys, runStructuredAiTask } from "@/lib/ai/providers";
 import { wrapUntrustedContext } from "@/lib/security/prompt-guard";
 import { getBerlinDateKey } from "@/lib/timezone";
 import { estimateReadingTimeMinutes, slugify } from "@/lib/utils";
+import { classifyArticleCategory } from "./classify";
 import { buildExtractiveArticle } from "./extractive";
 import { extractArticleContent } from "./firecrawl";
 import {
@@ -26,7 +29,7 @@ import {
   jaccardSimilarity,
   tokenizeText,
 } from "./clustering";
-import { ingestRssSources } from "./rss";
+import { ingestRssSources, isSponsoredOrPaywallTitle } from "./rss";
 
 const EditorialArticleSchema = z.object({
   headline: z.string().min(10).max(180),
@@ -54,6 +57,7 @@ export async function runBriefingPipeline(opts: {
   userId: number;
   edition: "morning" | "evening";
   force?: boolean;
+  skipIngest?: boolean;
 }): Promise<PipelineRunResult> {
   const briefingDate = getBerlinDateKey();
   const [run] = await db
@@ -96,22 +100,31 @@ export async function runBriefingPipeline(opts: {
       };
     }
 
-    // Stage 1-3: RSS Ingestion & Deduplication
-    const ingestStats = await ingestRssSources(10);
+    // Stage 1-3: RSS Ingestion & Deduplication (skipped during cron when rss_ingest runs separately)
+    const ingestStats = opts.skipIngest
+      ? { discovered: 0, deduplicated: 0, errors: 0 }
+      : await ingestRssSources(10);
 
-    // Load user preferences & enabled interests
-    const [prefs] = await db
-      .select()
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, opts.userId))
-      .limit(1);
-
-    const userInterests = await db
-      .select()
-      .from(interests)
-      .where(
-        and(eq(interests.userId, opts.userId), eq(interests.enabled, true)),
-      );
+    // Load user role, preferences & enabled interests
+    const [[userRow], [prefs], userInterests] = await Promise.all([
+      db
+        .select({ role: users.role })
+        .from(users)
+        .where(eq(users.id, opts.userId))
+        .limit(1),
+      db
+        .select()
+        .from(userPreferences)
+        .where(eq(userPreferences.userId, opts.userId))
+        .limit(1),
+      db
+        .select()
+        .from(interests)
+        .where(
+          and(eq(interests.userId, opts.userId), eq(interests.enabled, true)),
+        ),
+    ]);
+    const allowServerKeys = userRow?.role === "owner";
 
     const interestMap = new Map(
       userInterests.map((i) => [i.slug, i]),
@@ -129,6 +142,7 @@ export async function runBriefingPipeline(opts: {
         publishedAt: rawArticles.publishedAt,
         summarySnippet: rawArticles.summarySnippet,
         extractedContent: rawArticles.extractedContent,
+        extractionMethod: rawArticles.extractionMethod,
         imageUrl: rawArticles.imageUrl,
         sourceId: rawArticles.sourceId,
         sourceName: sources.name,
@@ -143,18 +157,24 @@ export async function runBriefingPipeline(opts: {
       .limit(90);
 
     const clusterInput = rawRows
-      .filter((r) => {
-        const cat = r.categorySlug ?? "politik-weltgeschehen";
-        return interestMap.size === 0 || interestMap.has(cat);
-      })
+      .filter((r) => !isSponsoredOrPaywallTitle(r.title))
+      .map((r) => ({
+        ...r,
+        classifiedCat: classifyArticleCategory(
+          r.title,
+          r.summarySnippet,
+          r.categorySlug,
+        ),
+      }))
+      .filter((r) => interestMap.size === 0 || interestMap.has(r.classifiedCat))
       .map((r) => {
-        const cat = r.categorySlug ?? "politik-weltgeschehen";
-        const interest = interestMap.get(cat);
+        const interest = interestMap.get(r.classifiedCat);
         return {
           id: r.id,
+          sourceId: r.sourceId,
           title: r.title,
           summarySnippet: r.summarySnippet,
-          categorySlug: cat,
+          categorySlug: r.classifiedCat,
           credibilityScore: r.credibilityScore ?? 80,
           publishedAt: r.publishedAt ?? new Date(),
           priorityWeight: interest?.priority ?? 5,
@@ -218,51 +238,36 @@ export async function runBriefingPipeline(opts: {
     // Persist clusters
     const rawMap = new Map(rawRows.map((r) => [r.id, r]));
 
-    // Delete demo or forced briefing if replacing
-    if (existing.length > 0 && (existing[0].isDemo || opts.force)) {
-      await db.delete(briefings).where(eq(briefings.id, existing[0].id));
-    }
-
     const editionTitle =
       opts.edition === "morning"
         ? "Morgen-Briefing"
         : "Abend-Briefing";
 
-    const [briefing] = await db
-      .insert(briefings)
-      .values({
-        userId: opts.userId,
-        briefingDate,
-        edition: opts.edition,
-        title: `${editionTitle} · ${briefingDate}`,
-        introSummary:
-          selectedClusters.length > 0
-            ? `${selectedClusters.length} kuratierte Entwicklungen aus deinen priorisierten Themenfeldern.`
-            : "Für diese Ausgabe lagen keine ausreichend verifizierten neuen Meldungen vor.",
-        totalReadingMinutes: Math.max(1, selectedClusters.length * 2),
-        status: "published",
-        isDemo: false,
-        publishedAt: new Date(),
-      })
-      .returning();
-
-    let publishedCount = 0;
     let usedAi = false;
     const aiConfig = prefs?.aiConfig ?? DEFAULT_AI_CONFIG;
+    const userKeys = decryptUserApiKeys(prefs?.encryptedApiKeys);
+
+    // Prepare all article payloads BEFORE replacing any existing briefing so a crash
+    // or Workers subrequest limit never wipes the user's previous briefing.
+    const preparedArticles: Array<{
+      cluster: (typeof selectedClusters)[number]["cluster"];
+      previousArticle: (typeof selectedClusters)[number]["previousArticle"];
+      topArticles: Array<NonNullable<ReturnType<typeof rawMap.get>>>;
+      citedArticles: Array<NonNullable<ReturnType<typeof rawMap.get>>>;
+      categoryName: string;
+      headline: string;
+      summary: string;
+      background: string;
+      whyItMatters: string;
+      confirmedFacts: string[];
+      remainingUncertainties: string[];
+      isUpdate: boolean;
+      readingTimeMinutes: number;
+      imageUrl: string | null;
+      articleUsedAi: boolean;
+    }> = [];
 
     for (const { cluster, previousArticle } of selectedClusters) {
-      const [savedCluster] = await db
-        .insert(storyClusters)
-        .values({
-          clusterKey: `${cluster.clusterKey}-${Date.now()}`,
-          topicLabel: cluster.topicLabel,
-          categorySlug: cluster.categorySlug,
-          importanceScore: cluster.importanceScore,
-          rawArticleIds: cluster.articles.map((a) => a.id),
-        })
-        .returning();
-
-      // Stage 2: Deep extraction on top 2 articles in cluster
       const topArticles = cluster.articles
         .slice(0, 3)
         .map((a) => rawMap.get(a.id))
@@ -270,10 +275,16 @@ export async function runBriefingPipeline(opts: {
 
       if (topArticles.length === 0) continue;
 
+      // Extract deep content only for the lead article (saves Workers subrequests)
       const contextBlocks: string[] = [];
       const extractedContents: string[] = [];
-      for (const art of topArticles.slice(0, 2)) {
-        const content = await extractArticleContent(art.id);
+      for (const [idx, art] of topArticles.slice(0, 2).entries()) {
+        const content =
+          idx === 0 && prefs?.researchDepth !== "lean"
+            ? await extractArticleContent(art.id, art)
+            : art.extractedContent.length > 200
+              ? art.extractedContent
+              : art.summarySnippet || art.title;
         extractedContents.push(content);
         contextBlocks.push(
           wrapUntrustedContext(
@@ -303,12 +314,12 @@ ${previousArticle ? `Vorherige Meldung dazu: "${previousArticle.headline}" (${pr
 Quellenmaterial:
 ${contextBlocks.join("\n\n")}`;
 
-      const userKeys = decryptUserApiKeys(prefs?.encryptedApiKeys);
       const aiResult = await runStructuredAiTask({
         userId: opts.userId,
         task: "summarization",
         aiConfig,
         userKeys,
+        allowServerKeys,
         schema: EditorialArticleSchema,
         system: systemPrompt,
         prompt: userPrompt,
@@ -334,9 +345,12 @@ ${contextBlocks.join("\n\n")}`;
       let confirmedFacts = extractive.confirmedFacts;
       let remainingUncertainties = extractive.remainingUncertainties;
       let isUpdate = Boolean(previousArticle);
+      let articleUsedAi = false;
+      let citedArticles = topArticles;
 
       if (aiResult) {
         usedAi = true;
+        articleUsedAi = true;
         headline = aiResult.data.headline;
         summary = aiResult.data.summary;
         background = aiResult.data.background;
@@ -344,12 +358,81 @@ ${contextBlocks.join("\n\n")}`;
         confirmedFacts = aiResult.data.confirmedFacts;
         remainingUncertainties = aiResult.data.remainingUncertainties;
         isUpdate = aiResult.data.isUpdate;
+
+        // Grounded citation check: only accept URLs actually retrieved in topArticles
+        const validUrls = new Set(topArticles.map((a) => a.canonicalUrl));
+        const matched = topArticles.filter((a) =>
+          aiResult.data.usedSourceUrls.some(
+            (u) => u === a.canonicalUrl && validUrls.has(u),
+          ),
+        );
+        if (matched.length > 0) {
+          citedArticles = matched;
+        }
       }
 
       const readingTimeMinutes = estimateReadingTimeMinutes(
         `${summary} ${background} ${whyItMatters}`,
       );
-      const slug = `${slugify(headline)}-${briefingDate}-${publishedCount + 1}`;
+
+      preparedArticles.push({
+        cluster,
+        previousArticle,
+        topArticles,
+        citedArticles,
+        categoryName,
+        headline,
+        summary,
+        background,
+        whyItMatters,
+        confirmedFacts,
+        remainingUncertainties,
+        isUpdate,
+        readingTimeMinutes,
+        imageUrl: lead.imageUrl,
+        articleUsedAi,
+      });
+    }
+
+    // Delete demo or forced briefing only after all replacement payloads are ready
+    if (existing.length > 0 && (existing[0].isDemo || opts.force)) {
+      await db.delete(briefings).where(eq(briefings.id, existing[0].id));
+    }
+
+    const [briefing] = await db
+      .insert(briefings)
+      .values({
+        userId: opts.userId,
+        briefingDate,
+        edition: opts.edition,
+        title: `${editionTitle} · ${briefingDate}`,
+        introSummary:
+          preparedArticles.length > 0
+            ? `${preparedArticles.length} kuratierte Entwicklungen aus deinen priorisierten Themenfeldern.`
+            : "Für diese Ausgabe lagen keine ausreichend verifizierten neuen Meldungen vor.",
+        totalReadingMinutes: Math.max(1, preparedArticles.length * 2),
+        status: "published",
+        isDemo: false,
+        publishedAt: new Date(),
+      })
+      .returning();
+
+    let publishedCount = 0;
+
+    for (const item of preparedArticles) {
+      const [savedCluster] = await db
+        .insert(storyClusters)
+        .values({
+          clusterKey: `${item.cluster.clusterKey}-${crypto.randomBytes(3).toString("hex")}`,
+          topicLabel: item.cluster.topicLabel,
+          categorySlug: item.cluster.categorySlug,
+          importanceScore: item.cluster.importanceScore,
+          rawArticleIds: item.cluster.articles.map((a) => a.id),
+        })
+        .returning();
+
+      const uniqueSuffix = crypto.randomBytes(2).toString("hex");
+      const slug = `${slugify(item.headline)}-${briefingDate}-${opts.edition[0]}-u${opts.userId}-${publishedCount + 1}-${uniqueSuffix}`;
 
       const [savedArticle] = await db
         .insert(generatedArticles)
@@ -358,29 +441,29 @@ ${contextBlocks.join("\n\n")}`;
           clusterId: savedCluster?.id ?? null,
           userId: opts.userId,
           slug,
-          headline,
-          categorySlug: cluster.categorySlug,
-          categoryName,
-          summary,
-          background,
-          whyItMatters,
-          confirmedFacts,
-          remainingUncertainties,
-          relatedDevelopments: previousArticle
+          headline: item.headline,
+          categorySlug: item.cluster.categorySlug,
+          categoryName: item.categoryName,
+          summary: item.summary,
+          background: item.background,
+          whyItMatters: item.whyItMatters,
+          confirmedFacts: item.confirmedFacts,
+          remainingUncertainties: item.remainingUncertainties,
+          relatedDevelopments: item.previousArticle
             ? [
                 {
-                  title: previousArticle.headline,
-                  date: previousArticle.publishedAt.toISOString(),
-                  articleSlug: previousArticle.slug,
+                  title: item.previousArticle.headline,
+                  date: item.previousArticle.publishedAt.toISOString(),
+                  articleSlug: item.previousArticle.slug,
                   note: "Vorherige Berichterstattung",
                 },
               ]
             : [],
-          imageUrl: lead.imageUrl,
-          readingTimeMinutes,
-          isUpdate,
-          previousArticleId: previousArticle?.id ?? null,
-          significanceScore: cluster.importanceScore,
+          imageUrl: item.imageUrl,
+          readingTimeMinutes: item.readingTimeMinutes,
+          isUpdate: item.isUpdate,
+          previousArticleId: item.previousArticle?.id ?? null,
+          significanceScore: item.cluster.importanceScore,
           isDemo: false,
           publishedAt: new Date(),
         })
@@ -388,32 +471,38 @@ ${contextBlocks.join("\n\n")}`;
 
       if (savedArticle) {
         publishedCount += 1;
-        // Grounded citations: only URLs actually retrieved in topArticles
-        for (const srcArt of topArticles) {
-          await db.insert(sourceCitations).values({
-            articleId: savedArticle.id,
-            rawArticleId: srcArt.id,
-            title: srcArt.title,
-            url: srcArt.canonicalUrl,
-            publisher: srcArt.sourceName || "Quelle",
-            credibilityLabel:
-              srcArt.sourceType === "official"
-                ? "Primärquelle"
-                : (srcArt.credibilityScore ?? 80) >= 90
-                  ? "Verifiziert"
-                  : "Redaktionell",
-            evidenceSnippet: srcArt.summarySnippet.slice(0, 260),
-            publishedAt: srcArt.publishedAt,
-          });
+        // Batch insert grounded citations in a single query
+        if (item.citedArticles.length > 0) {
+          await db.insert(sourceCitations).values(
+            item.citedArticles.map((srcArt) => ({
+              articleId: savedArticle.id,
+              rawArticleId: srcArt.id,
+              title: srcArt.title,
+              url: srcArt.canonicalUrl,
+              publisher: srcArt.sourceName || "Quelle",
+              credibilityLabel:
+                srcArt.sourceType === "official"
+                  ? "Primärquelle"
+                  : (srcArt.credibilityScore ?? 80) >= 90
+                    ? "Verifiziert"
+                    : "Redaktionell",
+              evidenceSnippet: srcArt.summarySnippet.slice(0, 260),
+              publishedAt: srcArt.publishedAt,
+            })),
+          );
         }
 
         await db.insert(articleRevisions).values({
           articleId: savedArticle.id,
           version: 1,
-          changeNote: usedAi
+          changeNote: item.articleUsedAi
             ? "KI-gestützte Synthese & Quellenprüfung"
-            : "Automatisierte Quellen-Zusammenfassung (ohne KI-Schlüssel)",
-          snapshot: { headline, summary, confirmedFacts },
+            : "Automatisierte Quellen-Zusammenfassung",
+          snapshot: {
+            headline: item.headline,
+            summary: item.summary,
+            confirmedFacts: item.confirmedFacts,
+          },
         });
       }
     }

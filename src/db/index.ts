@@ -412,6 +412,15 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   count INTEGER NOT NULL DEFAULT 0,
   reset_at TIMESTAMPTZ NOT NULL
 );
+CREATE INDEX IF NOT EXISTS rate_limits_reset_idx ON rate_limits(reset_at);
+CREATE INDEX IF NOT EXISTS raw_articles_fetched_idx ON raw_articles(fetched_at);
+CREATE INDEX IF NOT EXISTS generated_articles_user_published_idx ON generated_articles(user_id, published_at);
+CREATE INDEX IF NOT EXISTS ai_usage_logs_user_created_idx ON ai_usage_logs(user_id, created_at);
+CREATE INDEX IF NOT EXISTS monitoring_events_topic_detected_idx ON monitoring_events(topic_id, detected_at);
+CREATE INDEX IF NOT EXISTS scheduled_jobs_status_completed_idx ON scheduled_jobs(status, completed_at);
+CREATE INDEX IF NOT EXISTS users_last_seen_idx ON users(last_seen_at);
+CREATE INDEX IF NOT EXISTS research_runs_started_idx ON research_runs(started_at);
+CREATE UNIQUE INDEX IF NOT EXISTS users_single_owner_idx ON users((role)) WHERE role = 'owner';
 `;
 
 export async function ensureDatabaseSchema(): Promise<void> {

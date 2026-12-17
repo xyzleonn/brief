@@ -4,20 +4,71 @@ import { useEffect, useState } from "react";
 import { Bookmark, Check, Share2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+export const LOCAL_BOOKMARKS_KEY = "tageslage_local_bookmarks";
+
+export interface LocalBookmarkItem {
+  key: string;
+  href: string;
+  headline: string;
+  summary: string;
+  categorySlug: string;
+  categoryName: string;
+  readingTimeMinutes: number;
+  publishedLabel: string;
+  savedAt: number;
+}
+
+function readLocalBookmarks(): LocalBookmarkItem[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_BOOKMARKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as LocalBookmarkItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalBookmarks(items: LocalBookmarkItem[]) {
+  try {
+    localStorage.setItem(LOCAL_BOOKMARKS_KEY, JSON.stringify(items.slice(0, 100)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function ArticleActions({
   articleId,
   headline,
   initialBookmarked,
+  isGuest = false,
+  kind = "briefing",
+  localMeta,
 }: {
   articleId: number;
   headline: string;
   initialBookmarked: boolean;
+  isGuest?: boolean;
+  kind?: "briefing" | "live";
+  localMeta?: Omit<LocalBookmarkItem, "savedAt">;
 }) {
   const [bookmarked, setBookmarked] = useState(initialBookmarked);
   const [copied, setCopied] = useState(false);
 
+  const useLocalStorage = isGuest || kind === "live";
+  const localKey = localMeta?.key ?? `${kind}-${articleId}`;
+
   useEffect(() => {
-    // Mark article as read after short reading dwell
+    if (!useLocalStorage) return;
+    const list = readLocalBookmarks();
+    // localStorage is only readable after hydration
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBookmarked(list.some((item) => item.key === localKey));
+  }, [useLocalStorage, localKey]);
+
+  useEffect(() => {
+    // Only mark briefing articles as read for signed-in users (prevents guest 401 noise)
+    if (isGuest || kind !== "briefing") return;
     const timer = setTimeout(() => {
       fetch(`/api/articles/${articleId}/read`, {
         method: "POST",
@@ -26,9 +77,35 @@ export function ArticleActions({
       }).catch(() => null);
     }, 1500);
     return () => clearTimeout(timer);
-  }, [articleId]);
+  }, [articleId, isGuest, kind]);
 
   async function toggleBookmark() {
+    if (useLocalStorage) {
+      const current = readLocalBookmarks();
+      const exists = current.some((i) => i.key === localKey);
+      if (exists) {
+        writeLocalBookmarks(current.filter((i) => i.key !== localKey));
+        setBookmarked(false);
+      } else {
+        const entry: LocalBookmarkItem = localMeta
+          ? { ...localMeta, savedAt: Date.now() }
+          : {
+              key: localKey,
+              href: window.location.pathname,
+              headline,
+              summary: "",
+              categorySlug: "alle",
+              categoryName: "Nachrichten",
+              readingTimeMinutes: 2,
+              publishedLabel: "Gespeichert",
+              savedAt: Date.now(),
+            };
+        writeLocalBookmarks([entry, ...current]);
+        setBookmarked(true);
+      }
+      return;
+    }
+
     const prev = bookmarked;
     setBookmarked(!prev);
     try {

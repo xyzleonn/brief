@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { pushSubscriptions, userPreferences } from "@/db/schema";
-import { getSessionUser } from "@/lib/auth/session";
+import { apiRoute, jsonError } from "@/lib/api/route";
 import { assertSafeExternalUrl } from "@/lib/security/ssrf";
 
 const SubSchema = z.object({
@@ -14,40 +14,45 @@ const SubSchema = z.object({
   }),
 });
 
-export async function POST(request: Request) {
-  const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Nicht angemeldet." }, { status: 401 });
-  }
+export const POST = apiRoute(
+  { rateLimit: { bucket: "push-subscribe", limit: 20 } },
+  async ({ request, user }) => {
+    const body = await request.json().catch(() => null);
+    const parsed = SubSchema.safeParse(body);
+    if (!parsed.success) return jsonError("Ungültige Push-Daten.", 400);
 
-  const body = await request.json().catch(() => null);
-  const parsed = SubSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Ungültige Push-Daten." }, { status: 400 });
-  }
+    try {
+      const endpoint = await assertSafeExternalUrl(parsed.data.endpoint);
+      if (endpoint.protocol !== "https:") throw new Error("https required");
+    } catch {
+      return jsonError("Ungültiger Push-Endpunkt.", 400);
+    }
 
-  try {
-    const endpoint = await assertSafeExternalUrl(parsed.data.endpoint);
-    if (endpoint.protocol !== "https:") throw new Error("https required");
-  } catch {
-    return NextResponse.json({ error: "Ungültiger Push-Endpunkt." }, { status: 400 });
-  }
+    const userAgent = request.headers.get("user-agent")?.slice(0, 200) || null;
+    await db
+      .insert(pushSubscriptions)
+      .values({
+        userId: user.id,
+        endpoint: parsed.data.endpoint,
+        p256dh: parsed.data.keys.p256dh,
+        auth: parsed.data.keys.auth,
+        userAgent,
+      })
+      .onConflictDoUpdate({
+        target: pushSubscriptions.endpoint,
+        set: {
+          userId: user.id,
+          p256dh: parsed.data.keys.p256dh,
+          auth: parsed.data.keys.auth,
+          userAgent,
+        },
+      });
 
-  await db
-    .insert(pushSubscriptions)
-    .values({
-      userId: user.id,
-      endpoint: parsed.data.endpoint,
-      p256dh: parsed.data.keys.p256dh,
-      auth: parsed.data.keys.auth,
-      userAgent: request.headers.get("user-agent")?.slice(0, 200) || null,
-    })
-    .onConflictDoNothing({ target: pushSubscriptions.endpoint });
+    await db
+      .update(userPreferences)
+      .set({ pushEnabled: true, updatedAt: new Date() })
+      .where(eq(userPreferences.userId, user.id));
 
-  await db
-    .update(userPreferences)
-    .set({ pushEnabled: true, updatedAt: new Date() })
-    .where(eq(userPreferences.userId, user.id));
-
-  return NextResponse.json({ ok: true });
-}
+    return NextResponse.json({ ok: true });
+  },
+);

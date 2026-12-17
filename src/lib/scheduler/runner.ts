@@ -1,10 +1,22 @@
 import { and, asc, eq, gte, inArray, isNull, lte, lt, or } from "drizzle-orm";
 import { db } from "@/db";
-import { rateLimits, scheduledJobs, sessions, userPreferences, users } from "@/db/schema";
+import {
+  notifications,
+  rateLimits,
+  rawArticles,
+  researchRuns,
+  scheduledJobs,
+  sessions,
+  storyClusters,
+  userPreferences,
+  users,
+} from "@/db/schema";
 import { ensureBootstrapOwner } from "@/db/seed";
 import { runBriefingPipeline } from "@/lib/pipeline/briefing";
 import { runMonitoringChecks } from "@/lib/pipeline/monitoring";
 import { ingestRssSources } from "@/lib/pipeline/rss";
+import { sendPushToUser } from "@/lib/push/webpush";
+import { isCloudflareWorkers } from "@/lib/security/ssrf";
 import {
   berlinWallClockToUtc,
   getBerlinDateKey,
@@ -15,36 +27,52 @@ export const ACTIVE_USER_WINDOW_DAYS = 14;
 
 export async function enqueueDueJobs(now: Date = new Date()): Promise<void> {
   await ensureBootstrapOwner();
-  // Briefings and monitoring cost LLM budget, so only owners and recently active
-  // accounts get them. Token accounts that nobody opens stop generating cost.
+  // Briefings and monitoring cost compute, so only owners and recently active
+  // accounts get them. Token accounts that nobody opens stop generating load.
   const activeSince = new Date(now.getTime() - ACTIVE_USER_WINDOW_DAYS * 24 * 3600_000);
   const allUsers = await db
     .select({ id: users.id })
     .from(users)
     .where(or(eq(users.role, "owner"), gte(users.lastSeenAt, activeSince)));
+
   const parts = getBerlinParts(now);
   const dateKey = getBerlinDateKey(now);
 
-  // RSS discovery is global (shared sources), so enqueue exactly one job per 15 minutes.
-  const quarter = Math.floor(parts.minute / 15);
-  const quarterKey = `${dateKey}-${String(parts.hour).padStart(2, "0")}-q${quarter}`;
-  await db
-    .insert(scheduledJobs)
-    .values({
+  // Use UTC hour/quarter for periodic keys so Europe/Berlin fall-back DST
+  // repeated 02:xx hours never collide or silently skip runs.
+  const utcHourKey = now.toISOString().slice(0, 13); // YYYY-MM-DDTHH
+  const utcQuarter = Math.floor(now.getUTCMinutes() / 15);
+
+  const jobsToInsert: Array<{
+    jobType: string;
+    idempotencyKey: string;
+    payload: Record<string, unknown>;
+    nextRunAt: Date;
+  }> = [
+    {
       jobType: "rss_ingest",
-      idempotencyKey: `rss:${quarterKey}`,
+      idempotencyKey: `rss:${utcHourKey}-q${utcQuarter}`,
       payload: {},
       nextRunAt: now,
-    })
-    .onConflictDoNothing({ target: scheduledJobs.idempotencyKey });
+    },
+  ];
+
+  const userIds = allUsers.map((u) => u.id);
+  const prefsRows =
+    userIds.length > 0
+      ? await db
+          .select({
+            userId: userPreferences.userId,
+            morningTime: userPreferences.morningTime,
+            eveningTime: userPreferences.eveningTime,
+          })
+          .from(userPreferences)
+          .where(inArray(userPreferences.userId, userIds))
+      : [];
+  const prefsByUser = new Map(prefsRows.map((p) => [p.userId, p]));
 
   for (const user of allUsers) {
-    const [prefs] = await db
-      .select()
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, user.id))
-      .limit(1);
-
+    const prefs = prefsByUser.get(user.id);
     const morningTime = prefs?.morningTime || "08:00";
     const eveningTime = prefs?.eveningTime || "20:00";
     const [mH, mM] = morningTime.split(":").map(Number);
@@ -66,56 +94,75 @@ export async function enqueueDueJobs(now: Date = new Date()): Promise<void> {
     );
 
     if (now.getTime() >= morningAt.getTime()) {
-      await db
-        .insert(scheduledJobs)
-        .values({
-          jobType: "morning_briefing",
-          idempotencyKey: `morning:${user.id}:${dateKey}`,
-          payload: { userId: user.id, edition: "morning" },
-          nextRunAt: morningAt,
-        })
-        .onConflictDoNothing({ target: scheduledJobs.idempotencyKey });
+      jobsToInsert.push({
+        jobType: "morning_briefing",
+        idempotencyKey: `morning:${user.id}:${dateKey}`,
+        payload: { userId: user.id, edition: "morning" },
+        nextRunAt: morningAt,
+      });
     }
 
     if (now.getTime() >= eveningAt.getTime()) {
-      await db
-        .insert(scheduledJobs)
-        .values({
-          jobType: "evening_briefing",
-          idempotencyKey: `evening:${user.id}:${dateKey}`,
-          payload: { userId: user.id, edition: "evening" },
-          nextRunAt: eveningAt,
-        })
-        .onConflictDoNothing({ target: scheduledJobs.idempotencyKey });
+      jobsToInsert.push({
+        jobType: "evening_briefing",
+        idempotencyKey: `evening:${user.id}:${dateKey}`,
+        payload: { userId: user.id, edition: "evening" },
+        nextRunAt: eveningAt,
+      });
     }
 
-    // Hourly monitoring check key
-    const hourKey = `${dateKey}-${String(parts.hour).padStart(2, "0")}`;
+    jobsToInsert.push({
+      jobType: "monitoring_check",
+      idempotencyKey: `monitoring:${user.id}:${utcHourKey}`,
+      payload: { userId: user.id },
+      nextRunAt: now,
+    });
+  }
+
+  if (jobsToInsert.length > 0) {
     await db
       .insert(scheduledJobs)
-      .values({
-        jobType: "monitoring_check",
-        idempotencyKey: `monitoring:${user.id}:${hourKey}`,
-        payload: { userId: user.id },
-        nextRunAt: now,
-      })
+      .values(jobsToInsert)
       .onConflictDoNothing({ target: scheduledJobs.idempotencyKey });
   }
 }
 
-/** Removes expired sessions and finished jobs older than 14 days. */
+/** Removes expired sessions, rate-limit buckets, stale runs and old raw articles. */
 export async function cleanupExpiredData(now: Date = new Date()): Promise<void> {
-  const cutoff = new Date(now.getTime() - 14 * 24 * 3600_000);
-  await db.delete(sessions).where(lt(sessions.expiresAt, now));
-  await db.delete(rateLimits).where(lt(rateLimits.resetAt, now));
-  await db
-    .delete(scheduledJobs)
-    .where(
-      and(
-        inArray(scheduledJobs.status, ["completed", "failed"]),
-        lt(scheduledJobs.createdAt, cutoff),
+  const cutoff14d = new Date(now.getTime() - 14 * 24 * 3600_000);
+  const cutoff30d = new Date(now.getTime() - 30 * 24 * 3600_000);
+  const cutoff45d = new Date(now.getTime() - 45 * 24 * 3600_000);
+  const staleRunCutoff = new Date(now.getTime() - 15 * 60_000);
+
+  await Promise.all([
+    db.delete(sessions).where(lt(sessions.expiresAt, now)),
+    db.delete(rateLimits).where(lt(rateLimits.resetAt, now)),
+    db
+      .delete(scheduledJobs)
+      .where(
+        and(
+          inArray(scheduledJobs.status, ["completed", "failed"]),
+          lt(scheduledJobs.createdAt, cutoff14d),
+        ),
       ),
-    );
+    db
+      .update(researchRuns)
+      .set({
+        status: "failed",
+        errorMessage: "Zeitüberschreitung oder Worker-Neustart.",
+        finishedAt: now,
+      })
+      .where(
+        and(
+          eq(researchRuns.status, "running"),
+          lt(researchRuns.startedAt, staleRunCutoff),
+        ),
+      ),
+    db.delete(researchRuns).where(lt(researchRuns.startedAt, cutoff30d)),
+    db.delete(notifications).where(lt(notifications.createdAt, cutoff30d)),
+    db.delete(rawArticles).where(lt(rawArticles.fetchedAt, cutoff45d)),
+    db.delete(storyClusters).where(lt(storyClusters.createdAt, cutoff45d)),
+  ]);
 }
 
 export async function tickScheduler(workerId = "web-cron"): Promise<{
@@ -149,6 +196,9 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
       ),
     );
 
+  // Stay comfortably inside Cloudflare Workers' 50-subrequest Free tier limit per cron tick.
+  const maxJobsPerTick = isCloudflareWorkers() ? 2 : 5;
+
   const dueJobs = await db
     .select()
     .from(scheduledJobs)
@@ -169,18 +219,19 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
       ),
     )
     .orderBy(asc(scheduledJobs.nextRunAt), asc(scheduledJobs.id))
-    .limit(5);
+    .limit(maxJobsPerTick);
 
   let processed = 0;
   let failed = 0;
 
   for (const job of dueJobs) {
+    const claimId = `${workerId}-${job.id}-${Date.now()}`;
     const locked = await db
       .update(scheduledJobs)
       .set({
         status: "running",
         lockedAt: new Date(),
-        lockedBy: workerId,
+        lockedBy: claimId,
         attempts: job.attempts + 1,
       })
       .where(
@@ -207,13 +258,35 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
       const userId = payload.userId ?? (await ensureBootstrapOwner());
 
       if (job.jobType === "morning_briefing") {
-        await runBriefingPipeline({ userId, edition: "morning" });
+        const res = await runBriefingPipeline({
+          userId,
+          edition: "morning",
+          skipIngest: true,
+        });
+        if (res && res.articlesPublished > 0) {
+          await sendPushToUser(userId, {
+            title: "tageslage. Morgen-Briefing",
+            body: `${res.articlesPublished} neue Entwicklungen stehen bereit.`,
+            url: "/",
+          }).catch(() => null);
+        }
       } else if (job.jobType === "evening_briefing") {
-        await runBriefingPipeline({ userId, edition: "evening" });
+        const res = await runBriefingPipeline({
+          userId,
+          edition: "evening",
+          skipIngest: true,
+        });
+        if (res && res.articlesPublished > 0) {
+          await sendPushToUser(userId, {
+            title: "tageslage. Abend-Briefing",
+            body: `${res.articlesPublished} neue Entwicklungen stehen bereit.`,
+            url: "/",
+          }).catch(() => null);
+        }
       } else if (job.jobType === "monitoring_check") {
-        await runMonitoringChecks({ userId });
+        await runMonitoringChecks({ userId, skipIngest: true });
       } else if (job.jobType === "rss_ingest") {
-        await ingestRssSources(12);
+        await ingestRssSources(10);
       }
 
       await db
@@ -224,7 +297,12 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
           completedAt: new Date(),
           lastError: null,
         })
-        .where(eq(scheduledJobs.id, job.id));
+        .where(
+          and(
+            eq(scheduledJobs.id, job.id),
+            eq(scheduledJobs.lockedBy, claimId),
+          ),
+        );
 
       processed += 1;
       console.log(
@@ -246,7 +324,12 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
           lastError: msg.slice(0, 400),
           nextRunAt: new Date(Date.now() + backoffMs),
         })
-        .where(eq(scheduledJobs.id, job.id));
+        .where(
+          and(
+            eq(scheduledJobs.id, job.id),
+            eq(scheduledJobs.lockedBy, claimId),
+          ),
+        );
     }
   }
 

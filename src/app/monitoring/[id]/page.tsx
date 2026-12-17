@@ -9,6 +9,14 @@ import { MonitoringDetailActions } from "@/components/monitoring-detail-actions"
 import { requireShellContext } from "@/lib/queries/shell";
 import { formatGermanShortDateTime } from "@/lib/timezone";
 
+const CHANGE_TYPE_LABELS: Record<string, string> = {
+  legislative: "Gesetzgebung",
+  judicial: "Gericht",
+  statement: "Stellungnahme",
+  update: "Update",
+  new: "Neu",
+};
+
 export const dynamic = "force-dynamic";
 
 export default async function MonitoringDetailPage({
@@ -27,10 +35,16 @@ export default async function MonitoringDetailPage({
     .select()
     .from(monitoringTopics)
     .where(
-      and(
-        eq(monitoringTopics.id, topicId),
-        eq(monitoringTopics.userId, shell.effectiveUserId),
-      ),
+      shell.isGuest
+        ? and(
+            eq(monitoringTopics.id, topicId),
+            eq(monitoringTopics.userId, shell.effectiveUserId),
+            eq(monitoringTopics.isDefault, true),
+          )
+        : and(
+            eq(monitoringTopics.id, topicId),
+            eq(monitoringTopics.userId, shell.effectiveUserId),
+          ),
     )
     .limit(1);
 
@@ -65,6 +79,8 @@ export default async function MonitoringDetailPage({
           <MonitoringDetailActions
             topicId={topic.id}
             initialStatus={topic.status as "active" | "paused" | "archived"}
+            isGuest={shell.isGuest}
+            isDefault={topic.isDefault}
           />
         </div>
 
@@ -117,8 +133,8 @@ export default async function MonitoringDetailPage({
                       {formatGermanShortDateTime(evt.detectedAt)} Uhr
                     </span>
                     <span>·</span>
-                    <span className="uppercase tracking-wider">
-                      {evt.changeType}
+                    <span className="font-medium text-[var(--text-secondary)]">
+                      {CHANGE_TYPE_LABELS[evt.changeType] || evt.changeType}
                     </span>
                     {evt.isDemo && (
                       <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[10px]">

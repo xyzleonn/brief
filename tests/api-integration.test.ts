@@ -36,7 +36,7 @@ async function newTokenUser(ip: string) {
 describe("token auth flow", () => {
   it("creates an account, logs in with the token and rejects bad tokens", async () => {
     const { token, user } = await newTokenUser("10.0.0.1");
-    expect(token).toMatch(/^tl_[a-f0-9]{4}(-[a-f0-9]{4}){3}$/);
+    expect(token).toMatch(/^tl_[a-f0-9]{4}(-[a-f0-9]{4}){7}$/);
     expect(user.role).toBe("member");
 
     jar.clear();
@@ -48,7 +48,7 @@ describe("token auth flow", () => {
     const unknown = await login(
       call("/api/auth/token/login", "POST", { token: "tl_0000-0000-0000-0000" }, { "cf-connecting-ip": "10.0.0.2" }),
     );
-    expect(unknown.status).toBe(404);
+    expect(unknown.status).toBe(401);
     const malformed = await login(
       call("/api/auth/token/login", "POST", { token: "not-a-token-at-all" }, { "cf-connecting-ip": "10.0.0.2" }),
     );
@@ -65,7 +65,7 @@ describe("visitor isolation", () => {
     const { POST: check } = await import("../src/app/api/monitoring/[id]/check/route");
 
     expect((await PATCH(call("/api/settings", "PATCH", { theme: "dark" }))).status).toBe(401);
-    expect((await exportData()).status).toBe(401);
+    expect((await exportData(call("/api/user/export", "GET"))).status).toBe(401);
     expect((await del(call("/api/user/account", "DELETE"))).status).toBe(401);
     const ctx = { params: Promise.resolve({ id: "1" }) };
     expect((await bookmark(call("/api/articles/1/bookmark", "POST"), ctx)).status).toBe(401);
@@ -108,6 +108,43 @@ describe("account deletion", () => {
     expect(await db.select().from(users).where(eq(users.id, user.id))).toHaveLength(0);
     const { getSessionUser } = await import("../src/lib/auth/session");
     expect(await getSessionUser()).toBeNull();
+  });
+
+  it("blocks deleting the bootstrap owner account", async () => {
+    const { createUserSession } = await import("../src/lib/auth/session");
+    await createUserSession(ownerId);
+    const { DELETE } = await import("../src/app/api/user/account/route");
+    const res = await DELETE(call("/api/user/account", "DELETE"));
+    expect(res.status).toBe(403);
+  });
+
+  it("prevents cross-user bookmark IDOR and strips encryptedApiKeys from export", async () => {
+    const { db } = await import("../src/db");
+    const { generatedArticles } = await import("../src/db/schema");
+    const { eq } = await import("drizzle-orm");
+    const [ownerArticle] = await db
+      .select({ id: generatedArticles.id })
+      .from(generatedArticles)
+      .where(eq(generatedArticles.userId, ownerId))
+      .limit(1);
+
+    await newTokenUser("10.0.0.9");
+    if (ownerArticle) {
+      const { POST: bookmark } = await import("../src/app/api/articles/[id]/bookmark/route");
+      const idorRes = await bookmark(
+        call(`/api/articles/${ownerArticle.id}/bookmark`, "POST"),
+        { params: Promise.resolve({ id: String(ownerArticle.id) }) },
+      );
+      expect(idorRes.status).toBe(404);
+    }
+
+    const { GET: exportData } = await import("../src/app/api/user/export/route");
+    const expRes = await exportData(call("/api/user/export", "GET"));
+    expect(expRes.status).toBe(200);
+    expect(expRes.headers.get("cache-control")).toBe("no-store");
+    const expJson = (await expRes.json()) as { preferences?: Record<string, unknown> };
+    expect(expJson.preferences).toBeTruthy();
+    expect("encryptedApiKeys" in (expJson.preferences ?? {})).toBe(false);
   });
 });
 

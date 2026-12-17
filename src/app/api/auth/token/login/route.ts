@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   const parsed = TokenLoginSchema.safeParse(body);
   if (!parsed.success || !isValidSyncToken(parsed.data.token)) {
     return NextResponse.json(
-      { error: "Ungültiges Token-Format (erwartet: tl_xxxx-xxxx-xxxx-xxxx)." },
+      { error: "Ungültiges Sync-Token-Format." },
       { status: 400 },
     );
   }
@@ -46,8 +46,8 @@ export async function POST(request: Request) {
 
   if (!user) {
     return NextResponse.json(
-      { error: "Kein Konto mit diesem Sync-Token gefunden." },
-      { status: 404 },
+      { error: "Sync-Token ungültig oder nicht gefunden." },
+      { status: 401 },
     );
   }
 

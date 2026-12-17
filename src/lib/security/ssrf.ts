@@ -14,6 +14,11 @@ const TRACKING_PARAMS = new Set([
   "mc_eid",
   "ref",
   "ref_src",
+  "at_medium",
+  "at_campaign",
+  "wt_mc",
+  "wt_zmc",
+  "xtor",
 ]);
 
 export function normalizeUrl(rawUrl: string): string {
@@ -117,7 +122,11 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
     throw new Error("Nur HTTP/HTTPS-URLs sind erlaubt.");
   }
 
-  const host = url.hostname.toLowerCase();
+  const rawHost = url.hostname.toLowerCase();
+  const host =
+    rawHost.startsWith("[") && rawHost.endsWith("]")
+      ? rawHost.slice(1, -1)
+      : rawHost;
   if (
     host === "localhost" ||
     host.endsWith(".local") ||
@@ -166,4 +175,116 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
   }
 
   return url;
+}
+
+export interface SafeFetchOptions {
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  maxBytes?: number;
+  maxRedirects?: number;
+}
+
+export interface SafeFetchResult {
+  status: number;
+  ok: boolean;
+  notModified: boolean;
+  finalUrl: string;
+  text: string;
+  etag: string | null;
+  lastModified: string | null;
+}
+
+/**
+ * Fetches an external URL with per-hop SSRF validation (`redirect: "manual"`)
+ * and a hard streaming byte limit so hostile redirects or oversized payloads
+ * cannot bypass SSRF checks or OOM a Cloudflare Worker.
+ */
+export async function safeFetchText(
+  rawUrl: string,
+  opts: SafeFetchOptions = {},
+): Promise<SafeFetchResult> {
+  const maxRedirects = opts.maxRedirects ?? 3;
+  const maxBytes = opts.maxBytes ?? 2 * 1024 * 1024;
+  const timeoutMs = opts.timeoutMs ?? 8000;
+
+  let current = rawUrl;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    await assertSafeExternalUrl(current);
+    const res = await fetch(current, {
+      headers: opts.headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status === 304) {
+      return {
+        status: 304,
+        ok: true,
+        notModified: true,
+        finalUrl: current,
+        text: "",
+        etag: res.headers.get("etag"),
+        lastModified: res.headers.get("last-modified"),
+      };
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) throw new Error(`HTTP ${res.status} ohne Location`);
+      current = new URL(location, current).toString();
+      continue;
+    }
+
+    if (!res.ok) {
+      return {
+        status: res.status,
+        ok: false,
+        notModified: false,
+        finalUrl: current,
+        text: "",
+        etag: res.headers.get("etag"),
+        lastModified: res.headers.get("last-modified"),
+      };
+    }
+
+    const declared = Number(res.headers.get("content-length") ?? 0);
+    if (declared > maxBytes) throw new Error("Antwort zu groß");
+
+    const etag = res.headers.get("etag");
+    const lastModified = res.headers.get("last-modified");
+
+    if (!res.body) {
+      const text = await res.text();
+      if (Buffer.byteLength(text, "utf8") > maxBytes) {
+        throw new Error("Antwort zu groß");
+      }
+      return { status: res.status, ok: true, notModified: false, finalUrl: current, text, etag, lastModified };
+    }
+
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("Antwort zu groß");
+      }
+      chunks.push(value);
+    }
+
+    return {
+      status: res.status,
+      ok: true,
+      notModified: false,
+      finalUrl: current,
+      text: new TextDecoder().decode(Buffer.concat(chunks)),
+      etag,
+      lastModified,
+    };
+  }
+
+  throw new Error("Zu viele Weiterleitungen");
 }

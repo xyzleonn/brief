@@ -11,18 +11,37 @@ const req = (headers: Record<string, string>, method = "POST") =>
 afterEach(() => vi.unstubAllEnvs());
 
 describe("SSRF IPv6 coverage", () => {
-  it("blocks mapped, site-local and NAT64 addresses", async () => {
-    for (const host of ["[::ffff:7f00:1]", "[::ffff:127.0.0.1]", "[fec0::1]", "[64:ff9b::7f00:1]", "[fe80::1]"]) {
-      await expect(assertSafeExternalUrl(`http://${host}/`)).rejects.toThrow();
+  it("blocks loopback, mapped, site-local and NAT64 addresses including under Workers", async () => {
+    const origNav = globalThis.navigator;
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" });
+    try {
+      for (const host of [
+        "[::1]",
+        "[::ffff:7f00:1]",
+        "[::ffff:127.0.0.1]",
+        "[fec0::1]",
+        "[64:ff9b::7f00:1]",
+        "[fe80::1]",
+      ]) {
+        await expect(assertSafeExternalUrl(`http://${host}/`)).rejects.toThrow(/SSRF/i);
+      }
+    } finally {
+      vi.stubGlobal("navigator", origNav);
     }
   });
 });
 
 describe("client IP", () => {
-  it("prefers cf-connecting-ip and ignores a spoofed XFF prefix", () => {
+  it("trusts cf-connecting-ip only under Cloudflare mode and ignores spoofed headers otherwise", () => {
+    vi.stubEnv("TRUST_PROXY", "cloudflare");
     expect(getClientIp(req({ "cf-connecting-ip": "1.2.3.4", "x-forwarded-for": "9.9.9.9" }))).toBe("1.2.3.4");
-    expect(getClientIp(req({ "x-forwarded-for": "6.6.6.6, 5.5.5.5" }))).toBe("5.5.5.5");
+
+    vi.stubEnv("TRUST_PROXY", "");
+    expect(getClientIp(req({ "cf-connecting-ip": "1.2.3.4", "x-forwarded-for": "6.6.6.6, 5.5.5.5" }))).toBe("5.5.5.5");
     expect(getClientIp(req({}))).toBe("local");
+
+    vi.stubEnv("TRUST_PROXY", "none");
+    expect(getClientIp(req({ "x-forwarded-for": "5.5.5.5" }))).toBe("local");
   });
 });
 

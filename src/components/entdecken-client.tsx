@@ -70,13 +70,19 @@ export function EntdeckenClient({
   return (
     <div className="space-y-6">
       <header className="space-y-4 border-b border-[var(--border-hairline)] pb-5">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-            Recherche & Themenradar
-          </p>
-          <h1 className="mt-1 font-editorial text-3xl font-medium tracking-tight">
-            Entdecken
-          </h1>
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Recherche & Themenradar
+            </p>
+            <h1 className="mt-1 font-editorial text-3xl font-medium tracking-tight">
+              Entdecken
+            </h1>
+          </div>
+          <span className="tabular-nums text-xs text-[var(--text-muted)]">
+            {filtered.length}{" "}
+            {filtered.length === 1 ? "Meldung" : "Meldungen"}
+          </span>
         </div>
 
         {/* Minimalist Search Bar with ⌘K */}
@@ -148,6 +154,7 @@ export function EntdeckenClient({
           <div className="inline-flex rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 text-xs">
             <button
               type="button"
+              aria-pressed={sortBy === "relevanz"}
               onClick={() => setSortBy("relevanz")}
               className={cn(
                 "rounded px-2.5 py-1 font-medium",
@@ -160,6 +167,7 @@ export function EntdeckenClient({
             </button>
             <button
               type="button"
+              aria-pressed={sortBy === "neueste"}
               onClick={() => setSortBy("neueste")}
               className={cn(
                 "rounded px-2.5 py-1 font-medium",
