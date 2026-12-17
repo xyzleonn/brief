@@ -55,7 +55,7 @@ Die Zeitzone ist `Europe/Berlin`, Sommer- und Winterzeit sind eingerechnet. Ohne
   - **Morgen (08:00):** kompakter Überblick mit bis zu 5 relevanten Entwicklungen.
   - **Abend (20:00):** Updates zu laufenden Themen, neue Entscheidungen, Abstimmungen und Releases. Unveränderte Meldungen wiederholt es nicht.
 - **Recherche-Pipeline:** RSS-Discovery (Tagesschau, Deutschlandfunk, WDR, Bundestag, Heise, Golem, ComputerBase, OpenAI, DeepMind, GitHub, NVIDIA, Steam und weitere), optionale Firecrawl-Extraktion, URL-Normalisierung, Clustering ähnlicher Meldungen und verifizierte Quellenlinks.
-- **Themen-Monitoring:** Beobachtungsaufträge in natürlicher Sprache mit Änderungs-Timeline, inklusive vorkonfiguriertem Thema *IP-Adressspeicherung in Deutschland*.
+- **Themen-Monitoring:** Beobachtungsaufträge in natürlicher Sprache mit Änderungs-Timeline. Neue Nutzer und Gäste starten ohne vorgegebene Themen und können eigene anlegen.
 - **Provider-agnostische KI:** Google Gemini, OpenAI, NVIDIA NIM, OpenAI-kompatible Endpunkte und lokales Ollama. Recherche, Klassifikation, Synthese und Verifikation lassen sich getrennt konfigurieren, mit Fallback-Routing und Tageslimits.
 - **PWA für iPhone und Desktop:** Safe-Area-Support, Bottom-Navigation, Offline-Seite und Web Push (VAPID).
 - **Archiv, Entdecken, Lesezeichen:** durchsuchbares Archiv der Briefings, Suche über alle Meldungen mit Filtern nach Kategorie und Quelle, gespeicherte Meldungen als Lesezeichen.

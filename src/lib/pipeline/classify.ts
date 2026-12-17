@@ -13,9 +13,6 @@ const GAMING_RE =
 const WIRTSCHAFT_RE =
   /\b(?:ezb|leitzins|inflation|dax|börse|aktie(?:n)?|konjunktur|rezession|bip|bundesbank|fed|zoll|zölle|handelskrieg|insolvenz|quartalszahlen|milliarden(?:euro|dollar)|wirtschaftswachstum|arbeitsmarkt|tarifvertrag)\b/i;
 
-const NRW_RE =
-  /\b(?:nrw|nordrhein-westfalen|düsseldorf|köln|dortmund|essen|duisburg|bochum|wuppertal|bielefeld|bonn|münster|aachen|ruhrgebiet|wdr|landtag nrw|wüst)\b/i;
-
 const TECH_RE =
   /\b(?:linux|windows|macos|android|ios|github|open\s?source|programmier|typescript|javascript|python|rust|docker|kubernetes|cloud|cyber(?:sicherheit|angriff)|sicherheitslücke|zero-day|patchday|prozessor|cpu|gpu|grafikkarte|ssd|router|smartphone|halbleiter|chipfabrik)\b/i;
 
@@ -44,7 +41,6 @@ export function classifyArticleCategory(
   }
 
   if (base === "politik-weltgeschehen") {
-    if (NRW_RE.test(title)) return "deutschland-nrw";
     if (WIRTSCHAFT_RE.test(title)) return "wirtschaft-finanzen";
     if (AI_RE.test(title)) return "ki-chatgpt";
     if (GESELLSCHAFT_RE.test(title)) return "gesellschaft-psychologie";
@@ -189,5 +185,5 @@ export function extractTrendingTopics(
 
   return ranked.length >= 3
     ? ranked
-    : ["KI", "Bundestag", "NRW", "Wirtschaft", "Datenschutz"];
+    : ["Politik", "Wirtschaft", "Technologie", "Wissenschaft", "Gesundheit"];
 }

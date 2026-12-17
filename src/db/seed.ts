@@ -1,4 +1,4 @@
-import { count, eq } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { db, ensureDatabaseSchema } from "./index";
 import {
   DEFAULT_AI_CONFIG,
@@ -6,10 +6,10 @@ import {
   briefings,
   generatedArticles,
   interests,
-  monitoringEvents,
   monitoringTopics,
   sourceCitations,
   sources,
+  storyClusters,
   userPreferences,
   users,
 } from "./schema";
@@ -38,9 +38,9 @@ export const DEFAULT_CATEGORIES = [
     sortOrder: 2,
   },
   {
-    slug: "deutschland-nrw",
-    name: "Deutschland & Nordrhein-Westfalen",
-    description: "Landespolitik, Infrastruktur, Bildung und Regionales aus NRW.",
+    slug: "deutschland",
+    name: "Deutschland",
+    description: "Meldungen aus Politik, Gesellschaft und Alltag in Deutschland.",
     priority: 8,
     sortOrder: 3,
   },
@@ -90,7 +90,7 @@ export const DEFAULT_SOURCES = [
     name: "WDR Aktuell",
     url: "https://www1.wdr.de",
     feedUrl: "https://www1.wdr.de/uebersicht-100.feed",
-    categorySlug: "deutschland-nrw",
+    categorySlug: "deutschland",
     sourceType: "journalism",
     credibilityScore: 92,
     language: "de",
@@ -256,6 +256,52 @@ export async function seedSourcesIfEmpty(): Promise<void> {
       .set({ categorySlug: "technologie-programmierung" })
       .where(eq(sources.feedUrl, "https://www.computerbase.de/rss/news.xml")),
   ]);
+
+  await migrateToNeutralDefaults();
+}
+
+/**
+ * Existing databases still carry the former personal defaults: the NRW category and a
+ * public "IP-Adressspeicherung" monitoring topic that guests could see. Rename the
+ * category everywhere and stop exposing that topic to guests. No data is deleted.
+ */
+async function migrateToNeutralDefaults(): Promise<void> {
+  const neutral = DEFAULT_CATEGORIES.find((c) => c.slug === "deutschland");
+  if (!neutral) return;
+  await Promise.all([
+    // Users who already have the new category keep it; their legacy row is removed below.
+    db
+      .update(interests)
+      .set({ slug: neutral.slug, name: neutral.name, description: neutral.description })
+      .where(
+        and(
+          eq(interests.slug, "deutschland-nrw"),
+          sql`NOT EXISTS (SELECT 1 FROM interests i2 WHERE i2.user_id = ${interests.userId} AND i2.slug = ${neutral.slug})`,
+        ),
+      ),
+    db
+      .update(generatedArticles)
+      .set({ categorySlug: neutral.slug, categoryName: neutral.name })
+      .where(eq(generatedArticles.categorySlug, "deutschland-nrw")),
+    db
+      .update(sources)
+      .set({ categorySlug: neutral.slug })
+      .where(eq(sources.categorySlug, "deutschland-nrw")),
+    db
+      .update(storyClusters)
+      .set({ categorySlug: neutral.slug })
+      .where(eq(storyClusters.categorySlug, "deutschland-nrw")),
+    db
+      .update(monitoringTopics)
+      .set({ isDefault: false })
+      .where(
+        and(
+          eq(monitoringTopics.slug, "ip-adressspeicherung-in-deutschland"),
+          eq(monitoringTopics.isDefault, true),
+        ),
+      ),
+  ]);
+  await db.delete(interests).where(eq(interests.slug, "deutschland-nrw"));
 }
 
 export async function seedUserDefaults(userId: number): Promise<void> {
@@ -292,77 +338,6 @@ export async function seedUserDefaults(userId: number): Promise<void> {
       })
       .onConflictDoNothing();
   }
-
-  // Default Monitoring Topic: IP-Adressspeicherung in Deutschland
-  const existingTopics = await db
-    .select({ id: monitoringTopics.id })
-    .from(monitoringTopics)
-    .where(eq(monitoringTopics.userId, userId));
-
-  if (existingTopics.length === 0) {
-    const [topic] = await db
-      .insert(monitoringTopics)
-      .values({
-        userId,
-        slug: "ip-adressspeicherung-in-deutschland",
-        title: "IP-Adressspeicherung in Deutschland",
-        instructions:
-          "Überwache den deutschen Gesetzgebungsprozess zur verpflichtenden Speicherung von IP-Adressen. Priorisiere offizielle Parlaments- und Regierungsdokumente sowie Urteile. Verfolge Gesetzesentwürfe, Änderungsanträge, Abstimmungen im Bundestag, Änderungen bei Speicherfristen, öffentliche Kritik, Stellungnahmen von Cybersicherheits-Experten und Bürgerrechtsorganisationen (z. B. GFF, CCC, Netzpolitik), Petitionen sowie gerichtliche Entwicklungen (BVerfG, EuGH). Bewerte Auswirkungen auf Privatsphäre und Strafverfolgung ausgewogen.",
-        checkFrequencyMinutes: 360,
-        preferredSources: [
-          "bundestag.de",
-          "bundesregierung.de",
-          "bundesverfassungsgericht.de",
-          "heise.de",
-          "tagesschau.de",
-          "deutschlandfunk.de",
-        ],
-        keywords: [
-          "IP-Adressspeicherung",
-          "Vorratsdatenspeicherung",
-          "Quick-Freeze",
-          "Telekommunikationsgesetz",
-          "StPO",
-          "EuGH",
-          "BVerfG",
-        ],
-        relevanceThreshold: 0.65,
-        notifyOnChange: true,
-        status: "active",
-        isDefault: true,
-        previousSummary:
-          "Ausgangsbasis eingerichtet: Beobachtung der laufenden Debatte zwischen verpflichtender IP-Adressspeicherung (Mindestspeicherfristen) und dem Quick-Freeze-Verfahren auf Bundes- und EU-Ebene.",
-        lastChangedAt: new Date(),
-      })
-      .returning();
-
-    if (topic) {
-      await db.insert(monitoringEvents).values({
-        topicId: topic.id,
-        title: "Monitoring-Basis: Rechtsrahmen & parlamentarische Ausgangslage",
-        summary:
-          "Initiale Beobachtungsbasis für die geplante gesetzliche Regelung zur Speicherung von IP-Adressen in Deutschland. Im Fokus stehen Abgrenzungen zum EuGH-Urteil zu anlassloser Vorratsdatenspeicherung sowie das Verhältnis zu Quick-Freeze-Entwürfen.",
-        impactBalanced:
-          "Strafverfolgungsbehörden betonen die Bedeutung von IP-Zuordnungen bei der Bekämpfung schwerer Online-Kriminalität; Datenschutz- und Bürgerrechtsorganisationen verweisen auf verfassungsrechtliche Schranken und das Risiko einer flächendeckenden Verkehrsdatenerfassung.",
-        changeType: "legislative",
-        sourceLinks: [
-          {
-            title: "Deutscher Bundestag — Aktuelle Gesetzgebung",
-            url: "https://www.bundestag.de",
-            publisher: "Deutscher Bundestag",
-          },
-          {
-            title: "Bundesverfassungsgericht — Pressemitteilungen",
-            url: "https://www.bundesverfassungsgericht.de",
-            publisher: "Bundesverfassungsgericht",
-          },
-        ],
-        significanceScore: 0.8,
-        notified: false,
-        isDemo: true,
-      });
-    }
-  }
 }
 
 export async function seedDemoBriefingIfEmpty(userId: number): Promise<void> {
@@ -395,80 +370,33 @@ export async function seedDemoBriefingIfEmpty(userId: number): Promise<void> {
 
   const demoArticles = [
     {
-      slug: `demo-ki-modellarchitekturen-${dateKey}-u${userId}`,
-      headline:
-        "Vorschau: Offene KI-Schnittstellen und lokale Modelle gewinnen im Produktiveinsatz an Bedeutung",
-      categorySlug: "ki-chatgpt",
-      categoryName: "KI & ChatGPT",
+      slug: `demo-willkommen-${dateKey}-u${userId}`,
+      headline: "Vorschau: So sieht eine Meldung in tageslage. aus",
+      categorySlug: "politik-weltgeschehen",
+      categoryName: "Politik & Weltgeschehen",
       summary:
-        "Unternehmen und Entwickler setzen zunehmend auf hybride Architekturen, die günstige Klassifikationsmodelle mit spezialisierten Synthese-Modellen und lokalen Endpunkten kombinieren.",
+        "Jede Meldung beginnt mit einer kurzen Zusammenfassung. Darunter folgen Hintergrund, Einordnung und die Quellen, auf denen sie beruht.",
       background:
-        "Während frühe KI-Integrationen häufig an einen einzigen Cloud-Anbieter gebunden waren, ermöglichen standardisierte OpenAI-kompatible Schnittstellen und lokale Laufzeitumgebungen wie Ollama eine gezielte Aufgabenverteilung nach Kosten, Latenz und Datenschutz.",
+        "tageslage. liest die ausgewählten Quellen, bündelt ähnliche Meldungen und trennt bestätigte Fakten von offenen Fragen.",
       whyItMatters:
-        "Für persönliche Werkzeuge und Redaktionssysteme sinken dadurch die laufenden API-Kosten deutlich, ohne bei komplexen Verifikationsaufgaben auf leistungsfähige Modelle verzichten zu müssen.",
+        "So bleibt nachvollziehbar, was gesichert ist, was noch unklar ist und woher eine Aussage stammt.",
       confirmedFacts: [
-        "Diese Meldung ist eine klar gekennzeichnete Vorschau zur Demonstration der Artikelstruktur.",
-        "Über die Einstellungen lassen sich Gemini, OpenAI, NVIDIA NIM, Ollama und kompatible Endpunkte getrennt je Aufgabe konfigurieren.",
+        "Diese Meldung ist eine klar gekennzeichnete Vorschau und enthält keine Nachricht.",
+        "Quellen und Themen lassen sich in den Einstellungen und unter „Themen wählen“ anpassen.",
       ],
       remainingUncertainties: [
-        "Live-Nachrichten werden erst nach dem ersten Abruf konfigurierter RSS-Feeds und optionaler Firecrawl-Extraktion generiert.",
+        "Echte Meldungen erscheinen, sobald die konfigurierten Quellen abgerufen wurden.",
       ],
-      readingTimeMinutes: 2,
+      readingTimeMinutes: 1,
       isUpdate: false,
-      significanceScore: 88,
+      significanceScore: 50,
       citations: [
         {
-          title: "OpenAI News",
-          url: "https://openai.com/news",
-          publisher: "OpenAI",
-          credibilityLabel: "Primärquelle",
-          evidenceSnippet: "Beispielhafte Primärquelle für KI-Ankündigungen.",
-        },
-        {
-          title: "Google DeepMind Blog",
-          url: "https://deepmind.google",
-          publisher: "Google DeepMind",
-          credibilityLabel: "Primärquelle",
-          evidenceSnippet: "Forschungs- und Modellveröffentlichungen.",
-        },
-      ],
-    },
-    {
-      slug: `demo-nrw-digitalisierung-${dateKey}-u${userId}`,
-      headline:
-        "Vorschau: Quellenprüfung und Föderalismus-Monitoring in Deutschland & NRW",
-      categorySlug: "deutschland-nrw",
-      categoryName: "Deutschland & Nordrhein-Westfalen",
-      summary:
-        "tageslage. bündelt überregionale Meldungen von Tagesschau und Deutschlandfunk mit regionalen Entwicklungen aus Nordrhein-Westfalen und amtlichen Parlamentsdokumenten.",
-      background:
-        "Gerade bei landespolitischen Themen und Infrastrukturprojekten in NRW liegen relevante Details oft verteilt zwischen WDR-Berichterstattung, Ministeriumsmitteilungen und Landtagsdrucksachen.",
-      whyItMatters:
-        "Durch automatische Themen-Cluster und Faktenabgleich werden Doppelmeldungen reduziert und Aktualisierungen sauber von neuen Ereignissen getrennt.",
-      confirmedFacts: [
-        "WDR, Tagesschau, Deutschlandfunk und Deutscher Bundestag sind als Standardquellen vorkonfiguriert.",
-        "Alle externen Inhalte werden vor der Weiterverarbeitung bereinigt und gegen Prompt-Injection abgeschirmt.",
-      ],
-      remainingUncertainties: [
-        "Konkrete Tagesmeldungen erscheinen nach Ausführung der Live-Pipeline.",
-      ],
-      readingTimeMinutes: 2,
-      isUpdate: false,
-      significanceScore: 80,
-      citations: [
-        {
-          title: "WDR Aktuell",
-          url: "https://www1.wdr.de",
-          publisher: "WDR",
-          credibilityLabel: "Öffentlich-rechtlich",
-          evidenceSnippet: "Regionale Berichterstattung für Nordrhein-Westfalen.",
-        },
-        {
-          title: "Tagesschau",
-          url: "https://www.tagesschau.de",
-          publisher: "ARD Tagesschau",
-          credibilityLabel: "Öffentlich-rechtlich",
-          evidenceSnippet: "Überregionale Nachrichtenlage.",
+          title: "tageslage. auf GitHub",
+          url: "https://github.com/xyzleonn/tageslage",
+          publisher: "tageslage.",
+          credibilityLabel: "Projekt",
+          evidenceSnippet: "Beschreibung des Projekts und seiner Funktionen.",
         },
       ],
     },

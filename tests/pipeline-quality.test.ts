@@ -139,10 +139,15 @@ describe("Unified classification, tokens & German prompt guard", () => {
       { title: "Bundestag debattiert über Datenschutz" },
       { title: "Bundestag stimmt über Haushalt ab" },
       { title: "KI-Regulierung: EU prüft Datenschutz" },
-      { title: "KI-Chips von Nvidia stark gefragt" },
+      { title: "Haushalt 2027: Koalition einigt sich" },
     ]);
     expect(trends).toContain("Bundestag");
     expect(trends).toContain("Datenschutz");
+  });
+
+  it("falls back to neutral topics when there are too few headlines", () => {
+    const trends = extractTrendingTopics([{ title: "Einzelne Meldung" }]);
+    expect(trends).toEqual(["Politik", "Wirtschaft", "Technologie", "Wissenschaft", "Gesundheit"]);
   });
 
   it("generates 128-bit sync tokens and accepts legacy 64-bit tokens", () => {
