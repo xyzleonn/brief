@@ -197,6 +197,9 @@ importers:
       '@electric-sql/pglite':
         specifier: ^0.6.3
         version: 0.6.3
+      '@neondatabase/serverless':
+        specifier: ^1.2.2
+        version: 1.2.2
       '@vinext/cloudflare':
         specifier: ^1.5.1
         version: 1.5.1(12d9cfd84053edd74a4775a52d304e27)
@@ -208,7 +211,7 @@ importers:
         version: 2.1.1
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@5.20261210.1)(@electric-sql/pglite@0.6.3)(postgres@4.3.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261210.1)(@electric-sql/pglite@0.6.3)(@neondatabase/serverless@1.2.2)(postgres@4.3.0)
       fast-xml-parser:
         specifier: ^5.12.1
         version: 5.12.1
@@ -1345,6 +1348,10 @@ packages:
 
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
+
+  '@neondatabase/serverless@1.2.2':
+    resolution: {integrity: sha512-Zkq+/V9o34IKntqe8c0JMjxQ+MLF/t695x4IXHMKchHk/rn8rqpC1oZ3qouh1UFMDr/nRlrCtSlcsaxTmeclJg==}
+    engines: {node: '>=19.0.0'}
 
   '@next/env@16.5.2':
     resolution: {integrity: sha512-Di6JBuWuRgtuQhgECewctcqCKEu3YaPm1zXvLP62ngUPmBYRWYk9zju430k9GHcNmy9PMiWxDfUVvw33ciH42A==}
@@ -4955,6 +4962,8 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
+  '@neondatabase/serverless@1.2.2': {}
+
   '@next/env@16.5.2': {}
 
   '@next/eslint-plugin-next@16.5.2(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))':
@@ -5923,10 +5932,11 @@ snapshots:
       esbuild: 0.25.12
       tsx: 4.23.16
 
-  drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261210.1)(@electric-sql/pglite@0.6.3)(postgres@4.3.0):
+  drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261210.1)(@electric-sql/pglite@0.6.3)(@neondatabase/serverless@1.2.2)(postgres@4.3.0):
     optionalDependencies:
       '@cloudflare/workers-types': 5.20261210.1
       '@electric-sql/pglite': 0.6.3
+      '@neondatabase/serverless': 1.2.2
       postgres: 4.3.0
 
   dunder-proto@1.0.1:

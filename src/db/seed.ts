@@ -485,12 +485,20 @@ export async function seedDemoBriefingIfEmpty(userId: number): Promise<void> {
   }
 }
 
+const globalForSeed = globalThis as unknown as {
+  __briefOwnerId?: number;
+};
+
 export async function ensureBootstrapOwner(): Promise<number> {
   await ensureDatabaseSchema();
+  if (globalForSeed.__briefOwnerId) {
+    return globalForSeed.__briefOwnerId;
+  }
   await seedSourcesIfEmpty();
 
   const existing = await db.select({ id: users.id }).from(users).limit(1);
   if (existing.length > 0) {
+    globalForSeed.__briefOwnerId = existing[0].id;
     return existing[0].id;
   }
 
@@ -506,5 +514,6 @@ export async function ensureBootstrapOwner(): Promise<number> {
 
   await seedUserDefaults(owner.id);
   await seedDemoBriefingIfEmpty(owner.id);
+  globalForSeed.__briefOwnerId = owner.id;
   return owner.id;
 }

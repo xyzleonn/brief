@@ -1,4 +1,6 @@
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
+import { drizzle as drizzleNeonHttp } from "drizzle-orm/neon-http";
+import { neon } from "@neondatabase/serverless";
 import postgres from "postgres";
 import * as schema from "./schema";
 
@@ -8,19 +10,36 @@ const globalForDb = globalThis as unknown as {
   __briefDb?: DbInstance;
   __briefPglite?: { exec: (sql: string) => Promise<unknown> };
   __briefInitPromise?: Promise<void>;
+  __briefSchemaReady?: boolean;
 };
 
-function createPostgresDb(databaseUrl: string): DbInstance {
+function isCloudflareWorkers(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    navigator.userAgent === "Cloudflare-Workers"
+  );
+}
+
+function createRemoteDb(databaseUrl: string): DbInstance {
   const url = new URL(databaseUrl);
   url.searchParams.delete("channel_binding");
   if (!url.searchParams.has("sslmode")) {
     url.searchParams.set("sslmode", "require");
   }
-  const client = postgres(url.toString(), {
-    max: 5,
+  const cleanUrl = url.toString();
+
+  // In Cloudflare Workers or with Neon URLs, use stateless HTTP driver
+  // to avoid cross-request TCP socket I/O errors in workerd isolates.
+  if (isCloudflareWorkers() || cleanUrl.includes("neon.tech")) {
+    const sqlClient = neon(cleanUrl);
+    return drizzleNeonHttp(sqlClient, { schema }) as unknown as DbInstance;
+  }
+
+  const client = postgres(cleanUrl, {
+    max: 10,
     idle_timeout: 20,
     connect_timeout: 10,
-    prepare: false, // Required for Cloudflare Hyperdrive / PgBouncer
+    prepare: false,
     ssl: "require",
   });
   return drizzlePostgres(client, { schema });
@@ -69,7 +88,7 @@ function getDbSync(): DbInstance {
   if (globalForDb.__briefDb) return globalForDb.__briefDb;
   const databaseUrl = getDatabaseUrlSync();
   if (databaseUrl && !databaseUrl.startsWith("pglite://")) {
-    const instance = createPostgresDb(databaseUrl);
+    const instance = createRemoteDb(databaseUrl);
     globalForDb.__briefDb = instance;
     return instance;
   }
@@ -382,16 +401,16 @@ CREATE INDEX IF NOT EXISTS ai_usage_logs_created_idx ON ai_usage_logs(created_at
 `;
 
 export async function ensureDatabaseSchema(): Promise<void> {
+  if (globalForDb.__briefSchemaReady && globalForDb.__briefDb) {
+    return;
+  }
   if (globalForDb.__briefInitPromise) {
     return globalForDb.__briefInitPromise;
   }
   const init = (async () => {
     const databaseUrl = await resolveDatabaseUrl();
     if (!databaseUrl || databaseUrl.startsWith("pglite://")) {
-      const isWorkers =
-        typeof navigator !== "undefined" &&
-        navigator.userAgent === "Cloudflare-Workers";
-      if (isWorkers) {
+      if (isCloudflareWorkers()) {
         throw new Error(
           "DATABASE_URL Secret fehlt im Cloudflare Worker.",
         );
@@ -402,14 +421,44 @@ export async function ensureDatabaseSchema(): Promise<void> {
       if (globalForDb.__briefPglite) {
         await globalForDb.__briefPglite.exec(BOOTSTRAP_SQL);
       }
+      globalForDb.__briefSchemaReady = true;
       return;
     }
-    const instance = createPostgresDb(databaseUrl);
+
+    const instance = createRemoteDb(databaseUrl);
     globalForDb.__briefDb = instance;
-    const client = (instance as unknown as { $client?: postgres.Sql }).$client;
-    if (client) {
-      await client.unsafe(BOOTSTRAP_SQL);
+
+    // Fast path: if users table + token_hash already exist, skip full DDL bootstrap
+    try {
+      await instance.execute(
+        "SELECT id, token_hash FROM users LIMIT 1",
+      );
+      globalForDb.__briefSchemaReady = true;
+      return;
+    } catch {
+      // Schema needs initialization or migration
     }
+
+    if (isCloudflareWorkers() || databaseUrl.includes("neon.tech")) {
+      const url = new URL(databaseUrl);
+      url.searchParams.delete("channel_binding");
+      if (!url.searchParams.has("sslmode")) {
+        url.searchParams.set("sslmode", "require");
+      }
+      const sqlClient = neon(url.toString());
+      const statements = BOOTSTRAP_SQL.split(";")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const stmt of statements) {
+        await sqlClient.query(stmt);
+      }
+    } else {
+      const client = (instance as unknown as { $client?: postgres.Sql }).$client;
+      if (client) {
+        await client.unsafe(BOOTSTRAP_SQL);
+      }
+    }
+    globalForDb.__briefSchemaReady = true;
   })();
   globalForDb.__briefInitPromise = init.catch((err) => {
     globalForDb.__briefInitPromise = undefined;
