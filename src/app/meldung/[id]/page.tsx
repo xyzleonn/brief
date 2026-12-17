@@ -6,6 +6,8 @@ import { db } from "@/db";
 import { interests, rawArticles, sources } from "@/db/schema";
 import { AppShell } from "@/components/app-shell";
 import { ArticleActions } from "@/components/article-actions";
+import { ArticleImage } from "@/components/article-image";
+import { ensureArticleImage } from "@/lib/pipeline/images";
 import { classifyArticleCategory } from "@/lib/pipeline/classify";
 import { buildExtractiveArticle } from "@/lib/pipeline/extractive";
 import { extractArticleContent } from "@/lib/pipeline/firecrawl";
@@ -37,6 +39,7 @@ export default async function MeldungDetailPage({
       summarySnippet: rawArticles.summarySnippet,
       extractedContent: rawArticles.extractedContent,
       extractionMethod: rawArticles.extractionMethod,
+      imageUrl: rawArticles.imageUrl,
       sourceName: sources.name,
       sourceType: sources.sourceType,
       categorySlug: sources.categorySlug,
@@ -64,6 +67,8 @@ export default async function MeldungDetailPage({
   const categoryName =
     catMap.get(classifiedSlug) || classifiedSlug || "Nachrichten";
 
+  const imagePromise = ensureArticleImage(row.id, row.canonicalUrl, row.imageUrl);
+
   // Extract and cache full article text (without AI) if only RSS snippet exists
   const fullContent =
     row.extractionMethod !== "rss" && row.extractedContent.length > 400
@@ -77,6 +82,7 @@ export default async function MeldungDetailPage({
           extractionMethod: row.extractionMethod,
         }).catch(() => row.summarySnippet || row.title);
 
+  const imageUrl = await imagePromise;
   const publisher = row.sourceName || "Originalquelle";
   const extractive = buildExtractiveArticle(
     [
@@ -171,6 +177,8 @@ export default async function MeldungDetailPage({
             </p>
           </div>
         </header>
+
+        <ArticleImage src={imageUrl} publisher={publisher} alt={row.title} />
 
         {/* Extracted Background / Key Points */}
         <section className="space-y-2.5">

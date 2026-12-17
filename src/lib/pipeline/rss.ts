@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { rawArticles, sources } from "@/db/schema";
 import { assertSafeExternalUrl, hashUrl, normalizeUrl, safeFetchText } from "@/lib/security/ssrf";
 import { sanitizePlainText } from "@/lib/utils";
+import { pickFeedImage } from "./images";
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -196,11 +197,7 @@ export function parseFeedXml(xml: string): ParsedFeedItem[] {
         extractText(raw.description || raw["content:encoded"]),
         480,
       );
-      const enclosure = raw.enclosure as Record<string, unknown> | undefined;
-      const media = raw["media:content"] as Record<string, unknown> | undefined;
-      const imageUrl =
-        (typeof enclosure?.["@_url"] === "string" ? enclosure["@_url"] : null) ||
-        (typeof media?.["@_url"] === "string" ? media["@_url"] : null);
+      const imageUrl = pickFeedImage(raw);
 
       items.push({
         title,
@@ -234,18 +231,7 @@ export function parseFeedXml(xml: string): ParsedFeedItem[] {
         extractText(raw.summary || raw.content),
         480,
       );
-      const enclosureLink = links.find(
-        (l) =>
-          l?.["@_rel"] === "enclosure" &&
-          typeof l?.["@_type"] === "string" &&
-          String(l["@_type"]).startsWith("image/"),
-      );
-      const media = raw["media:content"] as Record<string, unknown> | undefined;
-      const imageUrl =
-        (typeof enclosureLink?.["@_href"] === "string"
-          ? enclosureLink["@_href"]
-          : null) ||
-        (typeof media?.["@_url"] === "string" ? media["@_url"] : null);
+      const imageUrl = pickFeedImage({ ...raw, link: links });
 
       items.push({
         title,

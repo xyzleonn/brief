@@ -389,7 +389,7 @@ ${contextBlocks.join("\n\n")}`;
         remainingUncertainties,
         isUpdate,
         readingTimeMinutes,
-        imageUrl: lead.imageUrl,
+        imageUrl: lead.imageUrl ?? topArticles.find((a) => a.imageUrl)?.imageUrl ?? null,
         articleUsedAi,
       });
     }
