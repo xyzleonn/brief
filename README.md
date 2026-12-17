@@ -2,7 +2,7 @@
 
 <img src="docs/banner.png" alt="tageslage.: deine persönliche Zeitung, Briefings morgens und abends, mit Quellen" width="1000" />
 
-[**Web-App öffnen →**](https://brief.kinovault.workers.dev)
+[**Web-App öffnen →**](https://tageslage.pages.dev)
 
 <p>
   <img src="https://img.shields.io/badge/Next.js%2016-18181b?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js 16">
