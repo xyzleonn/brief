@@ -1,3 +1,4 @@
+import { isCloudflareWorkers } from "@/lib/security/ssrf";
 import crypto from "node:crypto";
 import { and, desc, eq, gte } from "drizzle-orm";
 import { z } from "zod";
@@ -267,7 +268,11 @@ export async function runBriefingPipeline(opts: {
       articleUsedAi: boolean;
     }> = [];
 
+    // Deep page extraction costs 2-3 subrequests each; on Workers only the top stories get it.
+    const maxDeepExtractions = isCloudflareWorkers() ? 2 : Number.POSITIVE_INFINITY;
+    let clusterIndex = 0;
     for (const { cluster, previousArticle } of selectedClusters) {
+      const deepExtract = clusterIndex++ < maxDeepExtractions;
       const topArticles = cluster.articles
         .slice(0, 3)
         .map((a) => rawMap.get(a.id))
@@ -280,7 +285,7 @@ export async function runBriefingPipeline(opts: {
       const extractedContents: string[] = [];
       for (const [idx, art] of topArticles.slice(0, 2).entries()) {
         const content =
-          idx === 0 && prefs?.researchDepth !== "lean"
+          idx === 0 && deepExtract && prefs?.researchDepth !== "lean"
             ? await extractArticleContent(art.id, art)
             : art.extractedContent.length > 200
               ? art.extractedContent
@@ -417,30 +422,30 @@ ${contextBlocks.join("\n\n")}`;
       })
       .returning();
 
+    // Every DB query is an HTTP subrequest on Workers (50 per invocation on the Free
+    // plan), so persist all articles with one multi-row insert per table.
     let publishedCount = 0;
-
-    for (const item of preparedArticles) {
-      const [savedCluster] = await db
+    if (preparedArticles.length > 0) {
+      const savedClusters = await db
         .insert(storyClusters)
-        .values({
-          clusterKey: `${item.cluster.clusterKey}-${crypto.randomBytes(3).toString("hex")}`,
-          topicLabel: item.cluster.topicLabel,
-          categorySlug: item.cluster.categorySlug,
-          importanceScore: item.cluster.importanceScore,
-          rawArticleIds: item.cluster.articles.map((a) => a.id),
-        })
-        .returning();
+        .values(
+          preparedArticles.map((item) => ({
+            clusterKey: `${item.cluster.clusterKey}-${crypto.randomBytes(3).toString("hex")}`,
+            topicLabel: item.cluster.topicLabel,
+            categorySlug: item.cluster.categorySlug,
+            importanceScore: item.cluster.importanceScore,
+            rawArticleIds: item.cluster.articles.map((a) => a.id),
+          })),
+        )
+        .returning({ id: storyClusters.id });
 
-      const uniqueSuffix = crypto.randomBytes(2).toString("hex");
-      const slug = `${slugify(item.headline)}-${briefingDate}-${opts.edition[0]}-u${opts.userId}-${publishedCount + 1}-${uniqueSuffix}`;
-
-      const [savedArticle] = await db
-        .insert(generatedArticles)
-        .values({
+      const articleRows = preparedArticles.map((item, idx) => {
+        const uniqueSuffix = crypto.randomBytes(2).toString("hex");
+        return {
           briefingId: briefing.id,
-          clusterId: savedCluster?.id ?? null,
+          clusterId: savedClusters[idx]?.id ?? null,
           userId: opts.userId,
-          slug,
+          slug: `${slugify(item.headline)}-${briefingDate}-${opts.edition[0]}-u${opts.userId}-${idx + 1}-${uniqueSuffix}`,
           headline: item.headline,
           categorySlug: item.cluster.categorySlug,
           categoryName: item.categoryName,
@@ -466,45 +471,47 @@ ${contextBlocks.join("\n\n")}`;
           significanceScore: item.cluster.importanceScore,
           isDemo: false,
           publishedAt: new Date(),
-        })
-        .returning();
+        };
+      });
+      const savedArticles = await db.insert(generatedArticles).values(articleRows).returning();
+      publishedCount = savedArticles.length;
 
-      if (savedArticle) {
-        publishedCount += 1;
-        // Batch insert grounded citations in a single query
-        if (item.citedArticles.length > 0) {
-          await db.insert(sourceCitations).values(
-            item.citedArticles.map((srcArt) => ({
-              articleId: savedArticle.id,
-              rawArticleId: srcArt.id,
-              title: srcArt.title,
-              url: srcArt.canonicalUrl,
-              publisher: srcArt.sourceName || "Quelle",
-              credibilityLabel:
-                srcArt.sourceType === "official"
-                  ? "Primärquelle"
-                  : (srcArt.credibilityScore ?? 80) >= 90
-                    ? "Verifiziert"
-                    : "Redaktionell",
-              evidenceSnippet: srcArt.summarySnippet.slice(0, 260),
-              publishedAt: srcArt.publishedAt,
-            })),
-          );
-        }
+      // Rows come back in insert order, so index i belongs to preparedArticles[i].
+      const citationRows = savedArticles.flatMap((saved, i) =>
+        preparedArticles[i].citedArticles.map((srcArt) => ({
+          articleId: saved.id,
+          rawArticleId: srcArt.id,
+          title: srcArt.title,
+          url: srcArt.canonicalUrl,
+          publisher: srcArt.sourceName || "Quelle",
+          credibilityLabel:
+            srcArt.sourceType === "official"
+              ? "Primärquelle"
+              : (srcArt.credibilityScore ?? 80) >= 90
+                ? "Verifiziert"
+                : "Redaktionell",
+          evidenceSnippet: srcArt.summarySnippet.slice(0, 260),
+          publishedAt: srcArt.publishedAt,
+        })),
+      );
+      if (citationRows.length > 0) {
+        await db.insert(sourceCitations).values(citationRows);
+      }
 
-        await db.insert(articleRevisions).values({
-          articleId: savedArticle.id,
+      await db.insert(articleRevisions).values(
+        savedArticles.map((saved, i) => ({
+          articleId: saved.id,
           version: 1,
-          changeNote: item.articleUsedAi
+          changeNote: preparedArticles[i].articleUsedAi
             ? "KI-gestützte Synthese & Quellenprüfung"
             : "Automatisierte Quellen-Zusammenfassung",
           snapshot: {
-            headline: item.headline,
-            summary: item.summary,
-            confirmedFacts: item.confirmedFacts,
+            headline: preparedArticles[i].headline,
+            summary: preparedArticles[i].summary,
+            confirmedFacts: preparedArticles[i].confirmedFacts,
           },
-        });
-      }
+        })),
+      );
     }
 
     await db
