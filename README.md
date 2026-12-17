@@ -31,6 +31,22 @@
 
 Die Zeitzone ist `Europe/Berlin`, Sommer- und Winterzeit sind eingerechnet. Ohne API-Schlüssel läuft sie im **Zero-AI-Modus** mit rein extraktiven Zusammenfassungen. Eigene KI-Schlüssel (BYOK) oder ein lokales Ollama sind optional.
 
+<p align="center">
+  <img src="docs/screenshots/desktop-heute.png" alt="Heute: aktuelle Meldungen nach Themen, mit Quelle und Uhrzeit" width="880" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/desktop-archiv.png" alt="Archiv der Morgen- und Abend-Briefings mit Suche" width="430" />
+  &nbsp;
+  <img src="docs/screenshots/desktop-monitoring.png" alt="Monitoring: beobachtete Themen mit Änderungs-Timeline" width="430" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/mobile-heute.png" alt="Heute auf dem iPhone" width="270" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/screenshots/mobile-archiv.png" alt="Archiv auf dem iPhone" width="270" />
+</p>
+
 ---
 
 ## Funktionen
