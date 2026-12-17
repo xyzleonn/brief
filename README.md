@@ -1,6 +1,6 @@
-# brief. — Personal AI News Platform
+# tageslage. — Personal AI News Platform
 
-**brief.** ist eine persönliche digitale Zeitung mit automatisierter Quellenrecherche, Faktenabgleich, Themen-Monitoring und KI-gestützten Morgen- und Abend-Briefings (Zeitzone `Europe/Berlin`).
+**tageslage.** ist eine persönliche digitale Zeitung mit automatisierter Quellenrecherche, Faktenabgleich, Themen-Monitoring und KI-gestützten Morgen- und Abend-Briefings (Zeitzone `Europe/Berlin`).
 
 ## Kernfunktionen
 
@@ -12,6 +12,20 @@
 - **Themen-Monitoring:** Natursprachliche Beobachtungsaufträge mit Änderungs-Timeline, inkl. vorkonfiguriertem Standardthema *IP-Adressspeicherung in Deutschland*.
 - **PWA & iPhone-optimiert:** Safe-Area-Support, Bottom-Navigation, Offline-Cache und Web Push (VAPID).
 
+## Laufzeit-Pfade
+
+| Pfad | Zweck | Status |
+|---|---|---|
+| `pnpm dev` / `pnpm build` (Next.js) | lokale Entwicklung, Docker-Standalone | unterstützt |
+| `pnpm build:vinext` + `pnpm deploy:vinext` (Cloudflare Workers) | Produktion | **primär** |
+| `pnpm worker` | eigenständiger Scheduler für Docker | optional |
+
+Änderungen immer in beiden Builds prüfen (`pnpm build` und `pnpm build:vinext`).
+
+## Datenbank-Schema
+
+Das Schema wird beim Start idempotent angelegt und erweitert (`ensureDatabaseSchema`). Für verwaltete Umgebungen liegt eine Drizzle-Baseline in `drizzle/` (`pnpm db:migrate`). Neue Spalten immer in `src/db/schema.ts`, im Bootstrap-SQL und im Fast-Path-Probe in `src/db/index.ts` ergänzen.
+
 ## Lokale Entwicklung
 
 ```bash
@@ -20,7 +34,7 @@ cp .env.example .env.local
 pnpm dev
 ```
 
-Ohne gesetzte `DATABASE_URL` startet **brief.** lokal automatisch mit persistentem eingebettetem PostgreSQL (`@electric-sql/pglite` unter `.data/pglite`). Für eine externe PostgreSQL-Instanz einfach `DATABASE_URL` in `.env.local` setzen und `pnpm db:push` ausführen.
+Ohne gesetzte `DATABASE_URL` startet **tageslage.** lokal automatisch mit persistentem eingebettetem PostgreSQL (`@electric-sql/pglite` unter `.data/pglite`). Für eine externe PostgreSQL-Instanz einfach `DATABASE_URL` in `.env.local` setzen und `pnpm db:push` ausführen.
 
 ### Tests & Build
 
@@ -31,7 +45,7 @@ pnpm build
 
 ## Cloudflare Workers Deployment (`vinext`)
 
-**brief.** unterstützt Cloudflare Workers über `vinext` inkl. stündlichem Cron Trigger (`0 * * * *`) für `08:00` / `20:00` (`Europe/Berlin`) Briefings und Monitoring-Checks.
+**tageslage.** unterstützt Cloudflare Workers über `vinext` inkl. Cron Trigger alle 15 Minuten (`*/15 * * * *`, siehe `cloudflare.config.ts`) für `08:00` / `20:00` (`Europe/Berlin`) Briefings und Monitoring-Checks.
 
 1. Kostenlose PostgreSQL-Datenbank (z. B. [Neon](https://neon.tech) oder Supabase + Cloudflare Hyperdrive) anlegen und `DATABASE_URL` bereithalten.
 2. Worker bauen & deployen:

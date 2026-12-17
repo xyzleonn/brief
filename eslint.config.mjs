@@ -12,6 +12,12 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Generated output
+    ".cloudflare/**",
+    ".vinext/**",
+    "dist/**",
+    ".data/**",
+    "coverage/**",
   ]),
 ]);
 

@@ -3,3 +3,5 @@ allowBuilds:
   sharp: false
   unrs-resolver: false
   workerd: true
+overrides:
+  fflate: ">=0.8.2"
