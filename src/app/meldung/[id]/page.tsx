@@ -7,6 +7,7 @@ import { interests, rawArticles, sources } from "@/db/schema";
 import { AppShell } from "@/components/app-shell";
 import { ArticleActions } from "@/components/article-actions";
 import { ArticleImage } from "@/components/article-image";
+import { KeyFigures } from "@/components/key-figures";
 import { ensureArticleImage } from "@/lib/pipeline/images";
 import { classifyArticleCategory } from "@/lib/pipeline/classify";
 import { buildExtractiveArticle } from "@/lib/pipeline/extractive";
@@ -179,6 +180,8 @@ export default async function MeldungDetailPage({
         </header>
 
         <ArticleImage src={imageUrl} publisher={publisher} alt={row.title} />
+
+        <KeyFigures text={`${row.title}. ${fullContent || row.summarySnippet}`} />
 
         {/* Extracted Background / Key Points */}
         <section className="space-y-2.5">

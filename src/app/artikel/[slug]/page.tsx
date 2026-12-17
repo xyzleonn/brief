@@ -13,6 +13,7 @@ import {
 import { AppShell } from "@/components/app-shell";
 import { ArticleActions } from "@/components/article-actions";
 import { ArticleImage } from "@/components/article-image";
+import { KeyFigures } from "@/components/key-figures";
 import { ensureArticleImage } from "@/lib/pipeline/images";
 import { requireShellContext } from "@/lib/queries/shell";
 import { formatGermanShortDateTime } from "@/lib/timezone";
@@ -161,6 +162,10 @@ export default async function ArticleDetailPage({
           src={imageUrl}
           publisher={citations[0]?.publisher ?? "Originalquelle"}
           alt={article.headline}
+        />
+
+        <KeyFigures
+          text={[article.summary, article.background, article.whyItMatters, ...(article.confirmedFacts || [])].join(" ")}
         />
 
         {/* Background */}
