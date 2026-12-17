@@ -75,7 +75,7 @@ export async function extractArticleContent(
     // Direct lightweight fallback
     const res = await fetch(article.canonicalUrl, {
       headers: {
-        "User-Agent": "brief-news-bot/1.0 (+personal-reader)",
+        "User-Agent": "tageslage-news-bot/1.0 (+personal-reader)",
         Accept: "text/html,application/xhtml+xml",
       },
       signal: AbortSignal.timeout(7000),

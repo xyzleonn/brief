@@ -22,6 +22,9 @@ export const users = pgTable("users", {
   name: text("name").notNull().default("Leser"),
   passwordHash: text("password_hash").notNull().default(""),
   role: text("role").notNull().default("member"), // 'owner' | 'member'
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -43,7 +46,10 @@ export const sessions = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("sessions_user_idx").on(table.userId)],
+  (table) => [
+    index("sessions_user_idx").on(table.userId),
+    index("sessions_expires_idx").on(table.expiresAt),
+  ],
 );
 
 // ============================================================================
@@ -177,6 +183,8 @@ export const sources = pgTable(
     lastFetchedAt: timestamp("last_fetched_at", { withTimezone: true }),
     lastError: text("last_error"),
     errorCount: integer("error_count").notNull().default(0),
+    etag: text("etag"),
+    lastModified: text("last_modified"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -574,3 +582,12 @@ export const aiUsageLogs = pgTable(
   },
   (table) => [index("ai_usage_logs_created_idx").on(table.createdAt)],
 );
+
+// ============================================================================
+// Rate limits (shared across Worker isolates and restarts)
+// ============================================================================
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(0),
+  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+});

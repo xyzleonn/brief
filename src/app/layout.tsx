@@ -6,7 +6,6 @@ const newsreader = Newsreader({
   subsets: ["latin"],
   variable: "--font-newsreader",
   display: "swap",
-  style: ["normal", "italic"],
 });
 
 const inter = Inter({
@@ -15,10 +14,12 @@ const inter = Inter({
   display: "swap",
 });
 
+// Mono is only used for small badges, so it must not compete with the text fonts for bandwidth.
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
   variable: "--font-jetbrains-mono",
   display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -69,6 +70,9 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-full antialiased selection:bg-zinc-900 selection:text-zinc-50 dark:selection:bg-zinc-100 dark:selection:text-zinc-950">
+        <a href="#main-content" className="skip-link">
+          Zum Inhalt springen
+        </a>
         {children}
       </body>
     </html>
