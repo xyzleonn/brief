@@ -1,0 +1,9 @@
+title = "tageslage gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Dummy values for the CI test run (not real secrets)"
+paths = ['''\.github/workflows/ci\.yml''']
+regexes = ['''ci-(session-secret|encryption-key|cron-secret)[\w-]*''']
