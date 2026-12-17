@@ -1,16 +1,19 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { db } from "@/db";
 import {
   articleRevisions,
   bookmarks,
   generatedArticles,
+  rawArticles,
   sourceCitations,
 } from "@/db/schema";
 import { AppShell } from "@/components/app-shell";
 import { ArticleActions } from "@/components/article-actions";
+import { ArticleImage } from "@/components/article-image";
+import { ensureArticleImage } from "@/lib/pipeline/images";
 import { requireShellContext } from "@/lib/queries/shell";
 import { formatGermanShortDateTime } from "@/lib/timezone";
 
@@ -43,6 +46,21 @@ export default async function ArticleDetailPage({
     .select()
     .from(sourceCitations)
     .where(eq(sourceCitations.articleId, article.id));
+
+  // Older articles have no stored image: fall back to the images of their sources.
+  let imageUrl = article.imageUrl;
+  if (!imageUrl) {
+    const ids = citations.map((c) => c.rawArticleId).filter((v): v is number => v !== null);
+    if (ids.length > 0) {
+      const raws = await db
+        .select({ id: rawArticles.id, url: rawArticles.canonicalUrl, imageUrl: rawArticles.imageUrl })
+        .from(rawArticles)
+        .where(inArray(rawArticles.id, ids));
+      imageUrl =
+        raws.find((r) => r.imageUrl)?.imageUrl ??
+        (raws[0] ? await ensureArticleImage(raws[0].id, raws[0].url, null) : null);
+    }
+  }
 
   const revisions = await db
     .select()
@@ -138,6 +156,12 @@ export default async function ArticleDetailPage({
             </p>
           </div>
         </header>
+
+        <ArticleImage
+          src={imageUrl}
+          publisher={citations[0]?.publisher ?? "Originalquelle"}
+          alt={article.headline}
+        />
 
         {/* Background */}
         <section className="space-y-2.5">
