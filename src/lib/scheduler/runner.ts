@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lte, lt, or } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, lt, or } from "drizzle-orm";
 import { db } from "@/db";
 import { rateLimits, scheduledJobs, sessions, userPreferences, users } from "@/db/schema";
 import { ensureBootstrapOwner } from "@/db/seed";
@@ -132,6 +132,23 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
   }
 
   const staleLockCutoff = new Date(now.getTime() - 10 * 60_000);
+  // A worker that dies mid-job never reaches the catch block below. Without this,
+  // such a job is re-claimed forever and starves every job behind it.
+  await db
+    .update(scheduledJobs)
+    .set({
+      status: "failed",
+      lockedAt: null,
+      lastError: "Abgebrochen: Worker beendet oder Zeitüberschreitung.",
+    })
+    .where(
+      and(
+        eq(scheduledJobs.status, "running"),
+        lt(scheduledJobs.lockedAt, staleLockCutoff),
+        gte(scheduledJobs.attempts, scheduledJobs.maxAttempts),
+      ),
+    );
+
   const dueJobs = await db
     .select()
     .from(scheduledJobs)
@@ -151,6 +168,7 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
         ),
       ),
     )
+    .orderBy(asc(scheduledJobs.nextRunAt), asc(scheduledJobs.id))
     .limit(5);
 
   let processed = 0;
@@ -182,6 +200,8 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
 
     if (locked.length === 0) continue;
 
+    const startedAt = Date.now();
+    console.log(`[tageslage.scheduler] Job ${job.id} (${job.jobType}) gestartet`);
     try {
       const payload = job.payload as { userId?: number };
       const userId = payload.userId ?? (await ensureBootstrapOwner());
@@ -207,8 +227,12 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
         .where(eq(scheduledJobs.id, job.id));
 
       processed += 1;
+      console.log(
+        `[tageslage.scheduler] Job ${job.id} fertig in ${Date.now() - startedAt} ms`,
+      );
     } catch (err) {
       failed += 1;
+      console.error(`[tageslage.scheduler] Job ${job.id} fehlgeschlagen:`, err);
       const msg = err instanceof Error ? err.message : "Job-Fehler";
       const nextAttempts = job.attempts + 1;
       const exhausted = nextAttempts >= job.maxAttempts;

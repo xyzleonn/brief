@@ -60,6 +60,9 @@ export async function isAllowedByRobots(urlStr: string): Promise<boolean> {
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const FEED_CONCURRENCY = 4;
+// ~4 subrequests per source (robots, feed, insert, update); keeps one run under the
+// 50-subrequest Workers Free limit. Least recently fetched sources go first.
+const MAX_SOURCES_PER_RUN = 8;
 const FEED_USER_AGENT = "tageslage-news-bot/1.0 (+personal-reader)";
 
 /**
@@ -286,6 +289,8 @@ export async function ingestRssSources(limitPerSource = 12): Promise<{
   };
 
   const processSource = async (src: (typeof activeSources)[number]) => {
+    const sourceStart = Date.now();
+    console.log(`[tageslage.rss] Quelle ${src.id} (${src.name}) gestartet`);
     const backoff = sourceBackoffMs(src.errorCount);
     if (
       backoff > 0 &&
@@ -313,43 +318,42 @@ export async function ingestRssSources(limitPerSource = 12): Promise<{
       }
       const parsedItems = parseFeedXml(feed.text).slice(0, limitPerSource);
 
+      // One multi-row insert per source: every DB query is an HTTP subrequest on
+      // Workers (50 per invocation on the Free plan), so per-item inserts exhaust it.
+      const rows: (typeof rawArticles.$inferInsert)[] = [];
       for (const item of parsedItems) {
         try {
           if (!(await isSafeItemUrl(item.link))) continue;
           const canonicalUrl = normalizeUrl(item.link);
-          const urlHash = hashUrl(canonicalUrl);
-          const contentHash = crypto
-            .createHash("sha256")
-            .update(`${item.title}\n${item.summary}`)
-            .digest("hex");
-
-          const inserted = await db
-            .insert(rawArticles)
-            .values({
-              sourceId: src.id,
-              canonicalUrl,
-              urlHash,
-              title: item.title,
-              author: item.author,
-              publishedAt: item.publishedAt ?? new Date(),
-              summarySnippet: item.summary,
-              extractedContent: item.summary,
-              imageUrl: item.imageUrl,
-              language: src.language,
-              contentHash,
-              extractionMethod: "rss",
-            })
-            .onConflictDoNothing({ target: rawArticles.canonicalUrl })
-            .returning({ id: rawArticles.id });
-
-          if (inserted.length > 0) {
-            discovered += 1;
-          } else {
-            deduplicated += 1;
-          }
+          rows.push({
+            sourceId: src.id,
+            canonicalUrl,
+            urlHash: hashUrl(canonicalUrl),
+            title: item.title,
+            author: item.author,
+            publishedAt: item.publishedAt ?? new Date(),
+            summarySnippet: item.summary,
+            extractedContent: item.summary,
+            imageUrl: item.imageUrl,
+            language: src.language,
+            contentHash: crypto
+              .createHash("sha256")
+              .update(`${item.title}\n${item.summary}`)
+              .digest("hex"),
+            extractionMethod: "rss",
+          });
         } catch {
           // Skip invalid item URL
         }
+      }
+      if (rows.length > 0) {
+        const inserted = await db
+          .insert(rawArticles)
+          .values(rows)
+          .onConflictDoNothing({ target: rawArticles.canonicalUrl })
+          .returning({ id: rawArticles.id });
+        discovered += inserted.length;
+        deduplicated += rows.length - inserted.length;
       }
 
       await db
@@ -362,9 +366,13 @@ export async function ingestRssSources(limitPerSource = 12): Promise<{
           lastModified: feed.lastModified,
         })
         .where(eq(sources.id, src.id));
+      console.log(
+        `[tageslage.rss] Quelle ${src.id} fertig in ${Date.now() - sourceStart} ms (${parsedItems.length} Einträge)`,
+      );
     } catch (err) {
       errors += 1;
       const msg = err instanceof Error ? err.message : "Feed-Fehler";
+      console.error(`[tageslage.rss] Quelle ${src.id} Fehler: ${msg}`, err instanceof Error ? err.cause : "");
       await db
         .update(sources)
         .set({
@@ -376,7 +384,10 @@ export async function ingestRssSources(limitPerSource = 12): Promise<{
     }
   };
 
-  await runPool(activeSources, FEED_CONCURRENCY, processSource);
+  const queue = [...activeSources]
+    .sort((a, b) => (a.lastFetchedAt?.getTime() ?? 0) - (b.lastFetchedAt?.getTime() ?? 0))
+    .slice(0, MAX_SOURCES_PER_RUN);
+  await runPool(queue, FEED_CONCURRENCY, processSource);
 
   return { discovered, deduplicated, errors };
 }

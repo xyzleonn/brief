@@ -9,6 +9,8 @@ export default defineConfig(({ mode }) => ({
     compatibilityDate: "2026-12-17",
     compatibilityFlags: ["nodejs_compat", "nodejs_compat_populate_process_env"],
     triggers: [triggers.scheduled({ schedule: "*/15 * * * *" })],
+    // Cron runs are invisible without logs; this makes failures show up in Workers Logs.
+    observability: { enabled: true },
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",

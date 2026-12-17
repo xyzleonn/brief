@@ -79,6 +79,32 @@ function isPrivateIp(ip: string): boolean {
   return true;
 }
 
+const DNS_TIMEOUT_MS = 3000;
+
+/** True inside a Cloudflare Worker, where DNS lookups are unavailable. */
+export function isCloudflareWorkers(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    navigator.userAgent === "Cloudflare-Workers"
+  );
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("DNS-Zeitüberschreitung.")), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
   let url: URL;
   try {
@@ -108,9 +134,17 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
     return url;
   }
 
+  // Cloudflare Workers has no usable DNS lookup (node:dns fails there), but the
+  // platform itself refuses fetches to private and loopback addresses. The literal-IP
+  // and hostname checks above still apply; only the resolve-and-compare step is skipped.
+  if (isCloudflareWorkers()) return url;
+
   try {
     if (typeof dns?.lookup === "function") {
-      const records = await dns.lookup(host, { all: true });
+      const records = await withTimeout(
+        dns.lookup(host, { all: true }),
+        DNS_TIMEOUT_MS,
+      );
       if (records.length === 0) {
         throw new Error("DNS-Auflösung fehlgeschlagen.");
       }
@@ -124,7 +158,7 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
     if (err instanceof Error && err.message.includes("SSRF")) {
       throw err;
     }
-    // In edge/Workers runtimes without node:dns, Workers fetch() enforces SSRF boundaries.
+    // Runtimes without node:dns report ERR_NOT_IMPLEMENTED; everything else fails closed.
     const code = (err as { code?: string })?.code;
     if (code !== "ERR_NOT_IMPLEMENTED") {
       throw new Error("Host konnte nicht sicher aufgelöst werden.");
