@@ -17,7 +17,7 @@ export default async function MonitoringPage() {
   const topicsRows = await db
     .select()
     .from(monitoringTopics)
-    .where(eq(monitoringTopics.userId, shell.user.id))
+    .where(eq(monitoringTopics.userId, shell.effectiveUserId))
     .orderBy(desc(monitoringTopics.isDefault), desc(monitoringTopics.updatedAt));
 
   const topics: MonitoringTopicCard[] = [];
@@ -45,6 +45,8 @@ export default async function MonitoringPage() {
 
   return (
     <AppShell
+      isGuest={shell.isGuest}
+      userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}

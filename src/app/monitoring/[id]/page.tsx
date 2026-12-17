@@ -29,7 +29,7 @@ export default async function MonitoringDetailPage({
     .where(
       and(
         eq(monitoringTopics.id, topicId),
-        eq(monitoringTopics.userId, shell.user.id),
+        eq(monitoringTopics.userId, shell.effectiveUserId),
       ),
     )
     .limit(1);
@@ -46,6 +46,8 @@ export default async function MonitoringDetailPage({
 
   return (
     <AppShell
+      isGuest={shell.isGuest}
+      userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}

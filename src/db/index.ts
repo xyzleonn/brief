@@ -68,13 +68,16 @@ export const db: DbInstance = new Proxy({} as DbInstance, {
 const BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
-  email TEXT NOT NULL UNIQUE,
-  name TEXT NOT NULL,
-  password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'owner',
+  email TEXT UNIQUE,
+  token_hash TEXT UNIQUE,
+  name TEXT NOT NULL DEFAULT 'Leser',
+  password_hash TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'member',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_hash TEXT UNIQUE;
 
 CREATE TABLE IF NOT EXISTS sessions (
   id SERIAL PRIMARY KEY,
@@ -92,6 +95,7 @@ CREATE TABLE IF NOT EXISTS user_preferences (
   timezone TEXT NOT NULL DEFAULT 'Europe/Berlin',
   morning_time TEXT NOT NULL DEFAULT '08:00',
   evening_time TEXT NOT NULL DEFAULT '20:00',
+  preferred_language TEXT NOT NULL DEFAULT 'all',
   research_depth TEXT NOT NULL DEFAULT 'balanced',
   daily_token_limit INTEGER NOT NULL DEFAULT 250000,
   daily_spend_limit_usd REAL NOT NULL DEFAULT 2.5,
@@ -101,6 +105,7 @@ CREATE TABLE IF NOT EXISTS user_preferences (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS encrypted_api_keys JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS preferred_language TEXT NOT NULL DEFAULT 'all';
 
 CREATE TABLE IF NOT EXISTS interests (
   id SERIAL PRIMARY KEY,

@@ -2,8 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
-import { ArrowRight, CheckCircle2, RefreshCw, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  ExternalLink,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface BriefingArticleCard {
@@ -18,7 +25,21 @@ export interface BriefingArticleCard {
   isDemo: boolean;
   publishedAtLabel: string;
   sourceCount: number;
+  sourceNames: string[];
   isRead: boolean;
+}
+
+export interface LiveNewsCard {
+  id: number;
+  title: string;
+  summary: string;
+  categorySlug: string;
+  categoryName: string;
+  sourceName: string;
+  sourceUrl: string;
+  language: string;
+  publishedAtLabel: string;
+  publishedAtMs: number;
 }
 
 export interface MonitoringStripItem {
@@ -29,11 +50,12 @@ export interface MonitoringStripItem {
 }
 
 interface HeuteFeedProps {
+  isGuest: boolean;
   dateLabel: string;
   greeting: string;
   morningTime: string;
   eveningTime: string;
-  initialEdition: "morning" | "evening";
+  liveItems: LiveNewsCard[];
   morningBriefing: {
     id: number;
     isDemo: boolean;
@@ -51,30 +73,73 @@ interface HeuteFeedProps {
 }
 
 export function HeuteFeed({
+  isGuest,
   dateLabel,
   greeting,
   morningTime,
   eveningTime,
-  initialEdition,
+  liveItems,
   morningBriefing,
   eveningBriefing,
   categories,
   monitoringItems,
 }: HeuteFeedProps) {
   const router = useRouter();
-  const [edition, setEdition] = useState<"morning" | "evening">(initialEdition);
+  const [view, setView] = useState<"live" | "morning" | "evening">("live");
   const [selectedCategory, setSelectedCategory] = useState<string>("alle");
-  const [generating, setGenerating] = useState(false);
+  const [visitorTopics, setVisitorTopics] = useState<
+    Array<{ slug: string; name: string }>
+  >([]);
+  const [visitorLang, setVisitorLang] = useState<"all" | "de" | "en">("all");
+  const [refreshing, setRefreshing] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isGuest) return;
+    try {
+      const raw = localStorage.getItem("tageslage_visitor_topics");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Array<{ slug: string; name: string }>;
+        if (Array.isArray(parsed)) setVisitorTopics(parsed);
+      }
+      const lang = localStorage.getItem("tageslage_visitor_lang");
+      if (lang === "de" || lang === "en" || lang === "all") {
+        setVisitorLang(lang);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [isGuest]);
+
   const activeBriefing =
-    edition === "morning" ? morningBriefing : eveningBriefing;
+    view === "morning" ? morningBriefing : view === "evening" ? eveningBriefing : null;
 
   const articles = activeBriefing?.articles ?? [];
   const filteredArticles = useMemo(() => {
     if (selectedCategory === "alle") return articles;
     return articles.filter((a) => a.categorySlug === selectedCategory);
   }, [articles, selectedCategory]);
+
+  const filteredLiveItems = useMemo(() => {
+    return liveItems.filter((item) => {
+      if (selectedCategory !== "alle" && item.categorySlug !== selectedCategory) {
+        return false;
+      }
+      if (isGuest && visitorLang !== "all" && item.language !== visitorLang) {
+        return false;
+      }
+      if (isGuest && visitorTopics.length > 0) {
+        const slugMatch = visitorTopics.some((t) => t.slug === item.categorySlug);
+        const keywordMatch = visitorTopics.some((t) =>
+          `${item.title} ${item.summary}`
+            .toLowerCase()
+            .includes(t.name.toLowerCase()),
+        );
+        if (!slugMatch && !keywordMatch) return false;
+      }
+      return true;
+    });
+  }, [liveItems, selectedCategory, isGuest, visitorLang, visitorTopics]);
 
   const readCount = articles.filter((a) => a.isRead).length;
   const totalCount = articles.length;
@@ -84,14 +149,25 @@ export function HeuteFeed({
   const featured = filteredArticles[0] ?? null;
   const remaining = filteredArticles.slice(1);
 
-  async function handleGenerate() {
-    setGenerating(true);
+  async function handleRefresh() {
+    setRefreshing(true);
     setGenError(null);
     try {
+      if (view === "live" || isGuest) {
+        const res = await fetch("/api/live/refresh", { method: "POST" });
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          setGenError(data.error || "Aktualisierung fehlgeschlagen.");
+          return;
+        }
+        router.refresh();
+        return;
+      }
+
       const res = await fetch("/api/briefings/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ edition, force: true }),
+        body: JSON.stringify({ edition: view, force: true }),
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -100,9 +176,9 @@ export function HeuteFeed({
       }
       router.refresh();
     } catch {
-      setGenError("Netzwerkfehler bei der Briefing-Generierung.");
+      setGenError("Netzwerkfehler bei der Aktualisierung.");
     } finally {
-      setGenerating(false);
+      setRefreshing(false);
     }
   }
 
@@ -120,20 +196,35 @@ export function HeuteFeed({
             </h1>
           </div>
 
-          {/* Morning / Evening Segmented Toggle */}
+          {/* 24/7 Live / Morning / Evening Segmented Toggle */}
           <div
             role="tablist"
-            aria-label="Briefing-Ausgabe"
+            aria-label="Nachrichten-Ansicht"
             className="inline-flex self-start rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5"
           >
             <button
               type="button"
               role="tab"
-              aria-selected={edition === "morning"}
-              onClick={() => setEdition("morning")}
+              aria-selected={view === "live"}
+              onClick={() => setView("live")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                view === "live"
+                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+              )}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-new)]" />
+              <span>Live (24/7)</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === "morning"}
+              onClick={() => setView("morning")}
               className={cn(
                 "tabular-nums rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-                edition === "morning"
+                view === "morning"
                   ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
               )}
@@ -143,11 +234,11 @@ export function HeuteFeed({
             <button
               type="button"
               role="tab"
-              aria-selected={edition === "evening"}
-              onClick={() => setEdition("evening")}
+              aria-selected={view === "evening"}
+              onClick={() => setView("evening")}
               className={cn(
                 "tabular-nums rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-                edition === "evening"
+                view === "evening"
                   ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
               )}
@@ -157,31 +248,40 @@ export function HeuteFeed({
           </div>
         </div>
 
-        {/* Reading Progress Bar + Generate Trigger */}
+        {/* Sub-bar: Status / Progress + Refresh */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-1 items-center gap-3">
-            <div className="h-1.5 w-36 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-              <div
-                className="h-full bg-[var(--accent-ink)] transition-all duration-300"
-                style={{ width: `${progressPct}%` }}
-              />
+          {view === "live" ? (
+            <p className="text-xs text-[var(--text-secondary)]">
+              <span className="tabular-nums font-medium text-[var(--text-primary)]">
+                {filteredLiveItems.length} verifizierte Quellenmeldungen
+              </span>{" "}
+              · Alle 15 Min. aktualisiert · Jede Meldung mit Originalquelle
+            </p>
+          ) : (
+            <div className="flex flex-1 items-center gap-3">
+              <div className="h-1.5 w-36 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                <div
+                  className="h-full bg-[var(--accent-ink)] transition-all duration-300"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+              <span className="tabular-nums text-xs text-[var(--text-secondary)]">
+                {readCount} von {totalCount} gelesen
+              </span>
             </div>
-            <span className="tabular-nums text-xs text-[var(--text-secondary)]">
-              {readCount} von {totalCount} gelesen
-            </span>
-          </div>
+          )}
 
           <button
             type="button"
-            onClick={handleGenerate}
-            disabled={generating}
+            onClick={handleRefresh}
+            disabled={refreshing}
             className="inline-flex items-center gap-1.5 self-start rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50"
           >
             <RefreshCw
-              className={cn("h-3.5 w-3.5", generating && "animate-spin")}
+              className={cn("h-3.5 w-3.5", refreshing && "animate-spin")}
             />
             <span>
-              {generating ? "Recherchiere Quellen …" : "Jetzt aktualisieren"}
+              {refreshing ? "Lade Quellen …" : "Jetzt aktualisieren"}
             </span>
           </button>
         </div>
@@ -190,19 +290,46 @@ export function HeuteFeed({
           <p className="text-xs text-[var(--status-alert)]">{genError}</p>
         )}
 
-        {/* Demo / Preview Banner */}
-        {activeBriefing?.isDemo && (
-          <div className="flex flex-col gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-3 text-xs text-[var(--text-secondary)] sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2">
-              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-update)]" />
-              <span>
-                <strong className="font-medium text-[var(--text-primary)]">
-                  Vorschau-Ausgabe:
-                </strong>{" "}
-                Noch kein Live-Briefing für heute generiert. Klicke auf „Jetzt
-                aktualisieren“, um echte RSS- und Web-Quellen abzurufen.
-              </span>
+        {/* Visitor Onboarding / Sync Banner */}
+        {isGuest && (
+          <div className="flex flex-col gap-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-3 text-xs text-[var(--text-secondary)] sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              <strong className="font-medium text-[var(--text-primary)]">
+                Offener Besucher-Modus:
+              </strong>{" "}
+              Ohne Konto nutzbar. Wähle deine Themen oder erstelle einen
+              Sync-Token für mehrere Geräte.
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <Link
+                href="/willkommen"
+                className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-page)]"
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                <span>Themen wählen</span>
+              </Link>
+              <Link
+                href="/konto"
+                className="rounded bg-[var(--accent-ink)] px-2.5 py-1 font-medium text-[var(--accent-ink-fg)] hover:opacity-90"
+              >
+                Sync-Token
+              </Link>
             </div>
+          </div>
+        )}
+
+        {/* Demo / Preview Banner for Briefings */}
+        {view !== "live" && activeBriefing?.isDemo && (
+          <div className="flex items-start gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-update)]" />
+            <span>
+              <strong className="font-medium text-[var(--text-primary)]">
+                Vorschau-Ausgabe:
+              </strong>{" "}
+              Für dieses Tages-Briefing liegt noch keine Live-Ausgabe vor. Im
+              Tab <strong className="text-[var(--text-primary)]">Live (24/7)</strong>{" "}
+              siehst du jederzeit die aktuellen Meldungen direkt aus den Quellen.
+            </span>
           </div>
         )}
       </header>
@@ -238,117 +365,196 @@ export function HeuteFeed({
         ))}
       </div>
 
-      {/* Empty State */}
-      {!featured ? (
-        <section className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center">
-          <p className="font-editorial text-xl font-medium">
-            {activeBriefing
-              ? "Keine Meldungen in dieser Kategorie"
-              : `Noch kein ${edition === "morning" ? "Morgen" : "Abend"}-Briefing für heute`}
-          </p>
-          <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            {activeBriefing
-              ? "Wähle „Alle Themen“ oder aktualisiere das Briefing über den Button oben."
-              : "Das Abend-Briefing erscheint planmäßig um 20:00 Uhr oder lässt sich jederzeit manuell anstoßen."}
-          </p>
-        </section>
-      ) : (
+      {/* VIEW 1: 24/7 LIVE STREAM */}
+      {view === "live" && (
         <>
-          {/* Featured Top Story */}
-          <article className="border-b border-[var(--border-hairline)] pb-8">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-              <span className="font-medium text-[var(--text-primary)]">
-                {featured.categoryName}
-              </span>
-              <span>·</span>
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 font-medium",
-                  featured.isUpdate
-                    ? "text-[var(--status-update)]"
-                    : "text-[var(--status-new)]",
-                )}
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                {featured.isUpdate ? "Update" : "Neu"}
-              </span>
-              <span>·</span>
-              <span className="tabular-nums">
-                {featured.readingTimeMinutes} Min. Lesezeit
-              </span>
-              <span>·</span>
-              <span className="tabular-nums">{featured.publishedAtLabel}</span>
-              <span>·</span>
-              <span className="tabular-nums">
-                {featured.sourceCount} Quellen
-              </span>
-              {featured.isRead && (
-                <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                  · <CheckCircle2 className="h-3 w-3" /> Gelesen
-                </span>
-              )}
-            </div>
-
-            <Link href={`/artikel/${featured.slug}`} className="group block mt-3">
-              <h2 className="font-editorial text-2xl font-medium leading-[1.2] tracking-tight group-hover:underline decoration-1 underline-offset-4 sm:text-3xl">
-                {featured.headline}
-              </h2>
-              <p className="mt-3 text-[15px] leading-relaxed text-[var(--text-secondary)]">
-                {featured.summary}
+          {filteredLiveItems.length === 0 ? (
+            <section className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center">
+              <p className="font-editorial text-xl font-medium">
+                Keine passenden Live-Meldungen gefunden
               </p>
-            </Link>
-          </article>
-
-          {/* Remaining Briefing Articles */}
-          {remaining.length > 0 && (
-            <section aria-label="Weitere Meldungen" className="divide-y divide-[var(--border-hairline)]">
-              {remaining.map((article) => (
-                <article key={article.id} className="py-5 first:pt-0">
+              <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                Klicke oben auf „Jetzt aktualisieren“, um aktuelle RSS-Feeds abzurufen, oder passe deinen Themen-Filter an.
+              </p>
+            </section>
+          ) : (
+            <section
+              aria-label="24/7 Live-Nachrichtenstrom"
+              className="divide-y divide-[var(--border-hairline)]"
+            >
+              {filteredLiveItems.map((item, idx) => (
+                <article
+                  key={item.id}
+                  className={cn("py-5 first:pt-0", idx === 0 && "pb-7")}
+                >
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
                     <span className="font-medium text-[var(--text-primary)]">
-                      {article.categoryName}
+                      {item.categoryName}
                     </span>
                     <span>·</span>
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1 font-medium",
-                        article.isUpdate
-                          ? "text-[var(--status-update)]"
-                          : "text-[var(--status-new)]",
-                      )}
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                      {article.isUpdate ? "Update" : "Neu"}
-                    </span>
+                    <span className="tabular-nums">{item.publishedAtLabel}</span>
                     <span>·</span>
-                    <span className="tabular-nums">
-                      {article.readingTimeMinutes} Min.
+                    <span className="font-medium text-[var(--text-primary)]">
+                      Quelle: {item.sourceName}
                     </span>
-                    <span>·</span>
-                    <span className="tabular-nums">
-                      {article.sourceCount} Quellen
-                    </span>
-                    {article.isRead && (
-                      <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                        · <CheckCircle2 className="h-3 w-3" /> Gelesen
-                      </span>
-                    )}
                   </div>
 
-                  <Link
-                    href={`/artikel/${article.slug}`}
-                    className="group mt-2 block"
+                  <a
+                    href={item.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group mt-2 flex items-start justify-between gap-3"
                   >
-                    <h3 className="font-editorial text-xl font-medium leading-snug tracking-tight group-hover:underline decoration-1 underline-offset-4">
-                      {article.headline}
-                    </h3>
-                    <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-secondary)]">
-                      {article.summary}
-                    </p>
-                  </Link>
+                    <div>
+                      <h2
+                        className={cn(
+                          "font-editorial font-medium leading-snug tracking-tight group-hover:underline decoration-1 underline-offset-4",
+                          idx === 0 ? "text-2xl sm:text-3xl" : "text-xl",
+                        )}
+                      >
+                        {item.title}
+                      </h2>
+                      {item.summary && (
+                        <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-[var(--text-secondary)]">
+                          {item.summary}
+                        </p>
+                      )}
+                    </div>
+                    <ExternalLink className="mt-1.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                  </a>
                 </article>
               ))}
             </section>
+          )}
+        </>
+      )}
+
+      {/* VIEW 2 & 3: MORNING / EVENING BRIEFINGS */}
+      {view !== "live" && (
+        <>
+          {!featured ? (
+            <section className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center">
+              <p className="font-editorial text-xl font-medium">
+                {activeBriefing
+                  ? "Keine Meldungen in dieser Kategorie"
+                  : `Noch kein ${view === "morning" ? "Morgen" : "Abend"}-Briefing für heute`}
+              </p>
+              <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                Das Abend-Briefing erscheint planmäßig um 20:00 Uhr. Im Tab
+                „Live (24/7)“ laufen alle Meldungen rund um die Uhr.
+              </p>
+            </section>
+          ) : (
+            <>
+              {/* Featured Top Story */}
+              <article className="border-b border-[var(--border-hairline)] pb-8">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {featured.categoryName}
+                  </span>
+                  <span>·</span>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 font-medium",
+                      featured.isUpdate
+                        ? "text-[var(--status-update)]"
+                        : "text-[var(--status-new)]",
+                    )}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                    {featured.isUpdate ? "Update" : "Neu"}
+                  </span>
+                  <span>·</span>
+                  <span className="tabular-nums">
+                    {featured.readingTimeMinutes} Min. Lesezeit
+                  </span>
+                  <span>·</span>
+                  <span className="tabular-nums">{featured.publishedAtLabel}</span>
+                  <span>·</span>
+                  <span className="font-medium text-[var(--text-primary)]">
+                    Quellen:{" "}
+                    {featured.sourceNames.length > 0
+                      ? featured.sourceNames.join(", ")
+                      : `${featured.sourceCount} verifiziert`}
+                  </span>
+                  {featured.isRead && (
+                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                      · <CheckCircle2 className="h-3 w-3" /> Gelesen
+                    </span>
+                  )}
+                </div>
+
+                <Link
+                  href={`/artikel/${featured.slug}`}
+                  className="group block mt-3"
+                >
+                  <h2 className="font-editorial text-2xl font-medium leading-[1.2] tracking-tight group-hover:underline decoration-1 underline-offset-4 sm:text-3xl">
+                    {featured.headline}
+                  </h2>
+                  <p className="mt-3 text-[15px] leading-relaxed text-[var(--text-secondary)]">
+                    {featured.summary}
+                  </p>
+                </Link>
+              </article>
+
+              {/* Remaining Briefing Articles */}
+              {remaining.length > 0 && (
+                <section
+                  aria-label="Weitere Meldungen"
+                  className="divide-y divide-[var(--border-hairline)]"
+                >
+                  {remaining.map((article) => (
+                    <article key={article.id} className="py-5 first:pt-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+                        <span className="font-medium text-[var(--text-primary)]">
+                          {article.categoryName}
+                        </span>
+                        <span>·</span>
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 font-medium",
+                            article.isUpdate
+                              ? "text-[var(--status-update)]"
+                              : "text-[var(--status-new)]",
+                          )}
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                          {article.isUpdate ? "Update" : "Neu"}
+                        </span>
+                        <span>·</span>
+                        <span className="tabular-nums">
+                          {article.readingTimeMinutes} Min.
+                        </span>
+                        <span>·</span>
+                        <span className="font-medium text-[var(--text-primary)]">
+                          Quellen:{" "}
+                          {article.sourceNames.length > 0
+                            ? article.sourceNames.join(", ")
+                            : `${article.sourceCount} verifiziert`}
+                        </span>
+                        {article.isRead && (
+                          <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                            · <CheckCircle2 className="h-3 w-3" /> Gelesen
+                          </span>
+                        )}
+                      </div>
+
+                      <Link
+                        href={`/artikel/${article.slug}`}
+                        className="group mt-2 block"
+                      >
+                        <h3 className="font-editorial text-xl font-medium leading-snug tracking-tight group-hover:underline decoration-1 underline-offset-4">
+                          {article.headline}
+                        </h3>
+                        <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-secondary)]">
+                          {article.summary}
+                        </p>
+                      </Link>
+                    </article>
+                  ))}
+                </section>
+              )}
+            </>
           )}
         </>
       )}

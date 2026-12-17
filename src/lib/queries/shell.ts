@@ -1,27 +1,37 @@
-import { redirect } from "next/navigation";
 import { and, count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { monitoringTopics, userPreferences } from "@/db/schema";
-import { getSessionUser, type AuthUser } from "@/lib/auth/session";
+import {
+  getSessionUser,
+  getVisitorFallbackUserId,
+  type AuthUser,
+} from "@/lib/auth/session";
 import { getNextBriefingSchedule } from "@/lib/timezone";
 
-export async function requireShellContext(): Promise<{
-  user: AuthUser;
+export interface ShellContext {
+  user: AuthUser | null;
+  effectiveUserId: number;
+  isGuest: boolean;
   activeMonitoringCount: number;
   nextBriefingLabel: string;
   nextBriefingCountdown: string;
-}> {
+}
+
+/**
+ * Loads the shell context WITHOUT forcing login!
+ * Visitors without a session cookie get `isGuest: true` and read from the shared public feed.
+ */
+export async function getShellContext(): Promise<ShellContext> {
   const user = await getSessionUser();
-  if (!user) {
-    redirect("/login");
-  }
+  const effectiveUserId = user?.id ?? (await getVisitorFallbackUserId());
+  const isGuest = !user;
 
   const [{ value: activeMonitoringCount }] = await db
     .select({ value: count() })
     .from(monitoringTopics)
     .where(
       and(
-        eq(monitoringTopics.userId, user.id),
+        eq(monitoringTopics.userId, effectiveUserId),
         eq(monitoringTopics.status, "active"),
       ),
     );
@@ -29,7 +39,7 @@ export async function requireShellContext(): Promise<{
   const [prefs] = await db
     .select()
     .from(userPreferences)
-    .where(eq(userPreferences.userId, user.id))
+    .where(eq(userPreferences.userId, effectiveUserId))
     .limit(1);
 
   const next = getNextBriefingSchedule(
@@ -40,8 +50,12 @@ export async function requireShellContext(): Promise<{
 
   return {
     user,
+    effectiveUserId,
+    isGuest,
     activeMonitoringCount,
     nextBriefingLabel: next.label,
     nextBriefingCountdown: next.countdownText,
   };
 }
+
+export const requireShellContext = getShellContext;

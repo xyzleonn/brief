@@ -17,10 +17,11 @@ import {
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
-  email: text("email").notNull().unique(),
-  name: text("name").notNull(),
-  passwordHash: text("password_hash").notNull(),
-  role: text("role").notNull().default("owner"), // 'owner' | 'member'
+  email: text("email").unique(),
+  tokenHash: text("token_hash").unique(),
+  name: text("name").notNull().default("Leser"),
+  passwordHash: text("password_hash").notNull().default(""),
+  role: text("role").notNull().default("member"), // 'owner' | 'member'
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -119,6 +120,7 @@ export const userPreferences = pgTable("user_preferences", {
   timezone: text("timezone").notNull().default("Europe/Berlin"),
   morningTime: text("morning_time").notNull().default("08:00"),
   eveningTime: text("evening_time").notNull().default("20:00"),
+  preferredLanguage: text("preferred_language").notNull().default("all"), // 'de' | 'en' | 'all'
   researchDepth: text("research_depth").notNull().default("balanced"), // 'lean' | 'balanced' | 'deep'
   dailyTokenLimit: integer("daily_token_limit").notNull().default(250000),
   dailySpendLimitUsd: real("daily_spend_limit_usd").notNull().default(2.5),

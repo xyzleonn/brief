@@ -19,28 +19,34 @@ export const dynamic = "force-dynamic";
 export default async function LesezeichenPage() {
   const shell = await requireShellContext();
 
-  const rows = await db
-    .select({
-      article: generatedArticles,
-    })
-    .from(bookmarks)
-    .innerJoin(
-      generatedArticles,
-      eq(bookmarks.articleId, generatedArticles.id),
-    )
-    .where(eq(bookmarks.userId, shell.user.id))
-    .orderBy(desc(bookmarks.createdAt));
+  const rows =
+    !shell.isGuest && shell.user
+      ? await db
+          .select({
+            article: generatedArticles,
+          })
+          .from(bookmarks)
+          .innerJoin(
+            generatedArticles,
+            eq(bookmarks.articleId, generatedArticles.id),
+          )
+          .where(eq(bookmarks.userId, shell.user.id))
+          .orderBy(desc(bookmarks.createdAt))
+      : [];
 
-  const readRows = await db
-    .select({ articleId: readingHistory.articleId })
-    .from(readingHistory)
-    .where(eq(readingHistory.userId, shell.user.id));
+  const readRows =
+    !shell.isGuest && shell.user
+      ? await db
+          .select({ articleId: readingHistory.articleId })
+          .from(readingHistory)
+          .where(eq(readingHistory.userId, shell.user.id))
+      : [];
   const readSet = new Set(readRows.map((r) => r.articleId));
 
   const userInterests = await db
     .select()
     .from(interests)
-    .where(eq(interests.userId, shell.user.id))
+    .where(eq(interests.userId, shell.effectiveUserId))
     .orderBy(asc(interests.sortOrder));
 
   const articles: BookmarkedArticle[] = rows.map(({ article }) => ({
@@ -57,6 +63,8 @@ export default async function LesezeichenPage() {
 
   return (
     <AppShell
+      isGuest={shell.isGuest}
+      userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}

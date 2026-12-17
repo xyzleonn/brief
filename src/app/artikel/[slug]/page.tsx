@@ -30,7 +30,7 @@ export default async function ArticleDetailPage({
     .where(
       and(
         eq(generatedArticles.slug, slug),
-        eq(generatedArticles.userId, shell.user.id),
+        eq(generatedArticles.userId, shell.effectiveUserId),
       ),
     )
     .limit(1);
@@ -50,19 +50,26 @@ export default async function ArticleDetailPage({
     .where(eq(articleRevisions.articleId, article.id))
     .orderBy(desc(articleRevisions.version));
 
-  const [bookmarkRow] = await db
-    .select({ id: bookmarks.id })
-    .from(bookmarks)
-    .where(
-      and(
-        eq(bookmarks.userId, shell.user.id),
-        eq(bookmarks.articleId, article.id),
-      ),
-    )
-    .limit(1);
+  const bookmarkRow =
+    !shell.isGuest && shell.user
+      ? (
+          await db
+            .select({ id: bookmarks.id })
+            .from(bookmarks)
+            .where(
+              and(
+                eq(bookmarks.userId, shell.user.id),
+                eq(bookmarks.articleId, article.id),
+              ),
+            )
+            .limit(1)
+        )[0]
+      : null;
 
   return (
     <AppShell
+      isGuest={shell.isGuest}
+      userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}

@@ -494,14 +494,12 @@ export async function ensureBootstrapOwner(): Promise<number> {
     return existing[0].id;
   }
 
-  const email = (process.env.ADMIN_EMAIL || "leon@brief.local").toLowerCase();
-  const password = process.env.ADMIN_PASSWORD || "brief-local-setup";
   const [owner] = await db
     .insert(users)
     .values({
-      email,
-      name: "Leon",
-      passwordHash: hashPassword(password),
+      email: null,
+      name: "Redaktion",
+      passwordHash: "",
       role: "owner",
     })
     .returning({ id: users.id });

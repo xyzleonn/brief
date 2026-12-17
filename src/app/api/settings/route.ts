@@ -21,6 +21,7 @@ const UpdateSettingsSchema = z.object({
   theme: z.enum(["light", "dark", "system"]).optional(),
   morningTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   eveningTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  preferredLanguage: z.enum(["all", "de", "en"]).optional(),
   researchDepth: z.enum(["lean", "balanced", "deep"]).optional(),
   dailyTokenLimit: z.number().int().min(1000).max(10_000_000).optional(),
   dailySpendLimitUsd: z.number().min(0.1).max(500).optional(),
@@ -87,6 +88,8 @@ export async function PATCH(request: Request) {
   if (data.theme) prefUpdates.theme = data.theme;
   if (data.morningTime) prefUpdates.morningTime = data.morningTime;
   if (data.eveningTime) prefUpdates.eveningTime = data.eveningTime;
+  if (data.preferredLanguage)
+    prefUpdates.preferredLanguage = data.preferredLanguage;
   if (data.researchDepth) prefUpdates.researchDepth = data.researchDepth;
   if (data.dailyTokenLimit !== undefined)
     prefUpdates.dailyTokenLimit = data.dailyTokenLimit;

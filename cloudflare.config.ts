@@ -6,7 +6,7 @@ export default defineConfig({
     entrypoint: "./src/cloudflare-worker.ts",
     compatibilityDate: "2026-12-17",
     compatibilityFlags: ["nodejs_compat"],
-    triggers: [triggers.scheduled({ schedule: "0 * * * *" })],
+    triggers: [triggers.scheduled({ schedule: "*/15 * * * *" })],
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",

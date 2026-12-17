@@ -6,11 +6,11 @@ import { ensureBootstrapOwner } from "@/db/seed";
 import { generateSessionToken, hashSessionToken } from "./crypto";
 
 export const SESSION_COOKIE_NAME = "brief_session";
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 
 export interface AuthUser {
   id: number;
-  email: string;
+  email: string | null;
   name: string;
   role: string;
 }
@@ -77,24 +77,9 @@ export async function getSessionUser(): Promise<AuthUser | null> {
     }
   }
 
-  // Personal local mode: if ADMIN_PASSWORD is not set, REQUIRE_AUTH !== 'true',
-  // and PUBLIC_MODE !== 'true', allow seamless local access as the bootstrapped owner.
-  const authRequired =
-    Boolean(process.env.ADMIN_PASSWORD) ||
-    process.env.REQUIRE_AUTH === "true" ||
-    process.env.PUBLIC_MODE === "true";
-  if (!authRequired) {
-    const [owner] = await db
-      .select({
-        id: users.id,
-        email: users.email,
-        name: users.name,
-        role: users.role,
-      })
-      .from(users)
-      .limit(1);
-    return owner ?? null;
-  }
-
   return null;
+}
+
+export async function getVisitorFallbackUserId(): Promise<number> {
+  return ensureBootstrapOwner();
 }

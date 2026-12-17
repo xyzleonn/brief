@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   Archive,
   Bookmark,
   Compass,
+  KeyRound,
   Menu,
   Newspaper,
   Radar,
   Settings,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -19,6 +21,8 @@ import { PwaRegister } from "./pwa-register";
 
 interface AppShellProps {
   children: React.ReactNode;
+  isGuest?: boolean;
+  userName?: string;
   activeMonitoringCount?: number;
   nextBriefingLabel?: string;
   nextBriefingCountdown?: string;
@@ -35,12 +39,39 @@ const NAV_ITEMS = [
 
 export function AppShell({
   children,
+  isGuest = false,
+  userName,
   activeMonitoringCount = 0,
   nextBriefingLabel = "Morgen-Briefing",
   nextBriefingCountdown = "08:00",
 }: AppShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const [moreOpen, setMoreOpen] = useState(false);
+
+  // Support one-click KinoVault-style ?token=tl_... login links
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tokenParam = params.get("token");
+    if (tokenParam && tokenParam.startsWith("tl_")) {
+      fetch("/api/auth/token/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: tokenParam }),
+      })
+        .then((res) => {
+          if (res.ok) {
+            params.delete("token");
+            const cleanUrl =
+              window.location.pathname +
+              (params.toString() ? `?${params.toString()}` : "");
+            window.history.replaceState({}, "", cleanUrl);
+            router.refresh();
+          }
+        })
+        .catch(() => null);
+    }
+  }, [router]);
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
@@ -92,9 +123,25 @@ export function AppShell({
         </div>
 
         <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+          <div className="space-y-1.5 px-1">
+            <Link
+              href="/willkommen"
+              className="flex items-center gap-2 rounded-md border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Themen wählen</span>
+            </Link>
+            <Link
+              href="/konto"
+              className="flex items-center gap-2 rounded-md border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>{isGuest ? "Sync-Token erstellen" : `Konto · ${userName || "Aktiv"}`}</span>
+            </Link>
+          </div>
           <div className="px-1">
             <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              Nächste Ausgabe
+              24/7 Live · Nächstes Briefing
             </p>
             <p className="mt-0.5 text-xs font-medium text-[var(--text-primary)]">
               {nextBriefingLabel}
@@ -153,6 +200,22 @@ export function AppShell({
               </button>
             </div>
             <div className="space-y-1">
+              <Link
+                href="/willkommen"
+                onClick={() => setMoreOpen(false)}
+                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                <span>Themen wählen</span>
+              </Link>
+              <Link
+                href="/konto"
+                onClick={() => setMoreOpen(false)}
+                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>{isGuest ? "Sync-Token erstellen" : `Konto · ${userName || "Aktiv"}`}</span>
+              </Link>
               <Link
                 href="/lesezeichen"
                 onClick={() => setMoreOpen(false)}

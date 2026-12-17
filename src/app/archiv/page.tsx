@@ -13,7 +13,7 @@ export default async function ArchivPage() {
   const briefingRows = await db
     .select()
     .from(briefings)
-    .where(eq(briefings.userId, shell.user.id))
+    .where(eq(briefings.userId, shell.effectiveUserId))
     .orderBy(desc(briefings.briefingDate), desc(briefings.publishedAt))
     .limit(40);
 
@@ -48,6 +48,8 @@ export default async function ArchivPage() {
 
   return (
     <AppShell
+      isGuest={shell.isGuest}
+      userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}

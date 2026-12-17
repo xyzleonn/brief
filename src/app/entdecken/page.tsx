@@ -14,7 +14,7 @@ export default async function EntdeckenPage() {
   const userInterests = await db
     .select()
     .from(interests)
-    .where(eq(interests.userId, shell.user.id))
+    .where(eq(interests.userId, shell.effectiveUserId))
     .orderBy(asc(interests.sortOrder));
 
   const catMap = new Map(userInterests.map((c) => [c.slug, c.name]));
@@ -22,7 +22,7 @@ export default async function EntdeckenPage() {
   const genRows = await db
     .select()
     .from(generatedArticles)
-    .where(eq(generatedArticles.userId, shell.user.id))
+    .where(eq(generatedArticles.userId, shell.effectiveUserId))
     .orderBy(desc(generatedArticles.publishedAt))
     .limit(30);
 
@@ -82,6 +82,8 @@ export default async function EntdeckenPage() {
 
   return (
     <AppShell
+      isGuest={shell.isGuest}
+      userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}

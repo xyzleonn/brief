@@ -68,6 +68,19 @@ export async function enqueueDueJobs(now: Date = new Date()): Promise<void> {
         .onConflictDoNothing({ target: scheduledJobs.idempotencyKey });
     }
 
+    // 15-minute 24/7 RSS discovery job
+    const quarter = Math.floor(parts.minute / 15);
+    const quarterKey = `${dateKey}-${String(parts.hour).padStart(2, "0")}-q${quarter}`;
+    await db
+      .insert(scheduledJobs)
+      .values({
+        jobType: "rss_ingest",
+        idempotencyKey: `rss:${quarterKey}`,
+        payload: { userId: user.id },
+        nextRunAt: now,
+      })
+      .onConflictDoNothing({ target: scheduledJobs.idempotencyKey });
+
     // Hourly monitoring check key
     const hourKey = `${dateKey}-${String(parts.hour).padStart(2, "0")}`;
     await db

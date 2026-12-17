@@ -1,0 +1,117 @@
+import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { interests, users } from "@/db/schema";
+import {
+  ensureBootstrapOwner,
+  seedDemoBriefingIfEmpty,
+  seedUserDefaults,
+} from "@/db/seed";
+import { createUserSession, getSessionUser } from "@/lib/auth/session";
+import { generateSyncToken, hashSyncToken } from "@/lib/auth/token";
+import { checkRateLimit } from "@/lib/security/rate-limit";
+import { slugify } from "@/lib/utils";
+
+const CreateTokenSchema = z.object({
+  name: z.string().min(1).max(60).optional(),
+  selectedTopics: z
+    .array(
+      z.object({
+        slug: z.string().min(1).max(80),
+        name: z.string().min(1).max(80),
+        priority: z.number().int().min(1).max(10).default(8),
+      }),
+    )
+    .optional(),
+});
+
+export async function POST(request: Request) {
+  const ip = request.headers.get("x-forwarded-for") || "local";
+  const rl = checkRateLimit(`token-create:${ip}`, 15, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Zu viele Anfragen. Bitte kurz warten." },
+      { status: 429 },
+    );
+  }
+
+  await ensureBootstrapOwner();
+  const body = await request.json().catch(() => ({}));
+  const parsed = CreateTokenSchema.safeParse(body);
+  const name = parsed.success && parsed.data.name ? parsed.data.name.trim() : "Leser";
+
+  const token = generateSyncToken();
+  const tokenHash = hashSyncToken(token);
+
+  const [user] = await db
+    .insert(users)
+    .values({
+      email: null,
+      tokenHash,
+      name,
+      passwordHash: "",
+      role: "member",
+    })
+    .returning({
+      id: users.id,
+      name: users.name,
+      role: users.role,
+    });
+
+  await seedUserDefaults(user.id);
+
+  // If visitor already picked topics locally, apply them immediately
+  if (parsed.success && parsed.data.selectedTopics && parsed.data.selectedTopics.length > 0) {
+    const selectedSlugs = new Set(parsed.data.selectedTopics.map((t) => t.slug));
+    const existing = await db
+      .select()
+      .from(interests)
+      .where(eq(interests.userId, user.id));
+
+    for (const item of existing) {
+      await db
+        .update(interests)
+        .set({ enabled: selectedSlugs.has(item.slug) })
+        .where(eq(interests.id, item.id));
+    }
+
+    const existingSlugs = new Set(existing.map((e) => e.slug));
+    let sortIdx = existing.length;
+    for (const custom of parsed.data.selectedTopics) {
+      const slug = custom.slug || slugify(custom.name);
+      if (!existingSlugs.has(slug)) {
+        await db.insert(interests).values({
+          userId: user.id,
+          slug,
+          name: custom.name,
+          priority: custom.priority,
+          sortOrder: sortIdx++,
+          enabled: true,
+        });
+      }
+    }
+  }
+
+  await seedDemoBriefingIfEmpty(user.id);
+  await createUserSession(user.id);
+
+  return NextResponse.json({ token, user }, { status: 201 });
+}
+
+export async function PATCH() {
+  const user = await getSessionUser();
+  if (!user) {
+    return NextResponse.json({ error: "Nicht angemeldet." }, { status: 401 });
+  }
+
+  const token = generateSyncToken();
+  const tokenHash = hashSyncToken(token);
+
+  await db
+    .update(users)
+    .set({ tokenHash, updatedAt: new Date() })
+    .where(eq(users.id, user.id));
+
+  return NextResponse.json({ token });
+}

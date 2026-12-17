@@ -25,13 +25,13 @@ export default async function EinstellungenPage() {
   const [prefs] = await db
     .select()
     .from(userPreferences)
-    .where(eq(userPreferences.userId, shell.user.id))
+    .where(eq(userPreferences.userId, shell.effectiveUserId))
     .limit(1);
 
   const userInterests = await db
     .select()
     .from(interests)
-    .where(eq(interests.userId, shell.user.id))
+    .where(eq(interests.userId, shell.effectiveUserId))
     .orderBy(asc(interests.sortOrder));
 
   const sourceRows = await db
@@ -65,6 +65,8 @@ export default async function EinstellungenPage() {
 
   return (
     <AppShell
+      isGuest={shell.isGuest}
+      userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}
