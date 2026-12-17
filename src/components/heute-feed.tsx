@@ -6,7 +6,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   CheckCircle2,
-  ExternalLink,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
@@ -399,29 +398,24 @@ export function HeuteFeed({
                     </span>
                   </div>
 
-                  <a
-                    href={item.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="group mt-2 flex items-start justify-between gap-3"
+                  <Link
+                    href={`/meldung/${item.id}`}
+                    className="group mt-2 block"
                   >
-                    <div>
-                      <h2
-                        className={cn(
-                          "font-editorial font-medium leading-snug tracking-tight group-hover:underline decoration-1 underline-offset-4",
-                          idx === 0 ? "text-2xl sm:text-3xl" : "text-xl",
-                        )}
-                      >
-                        {item.title}
-                      </h2>
-                      {item.summary && (
-                        <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-                          {item.summary}
-                        </p>
+                    <h2
+                      className={cn(
+                        "font-editorial font-medium leading-snug tracking-tight group-hover:underline decoration-1 underline-offset-4",
+                        idx === 0 ? "text-2xl sm:text-3xl" : "text-xl",
                       )}
-                    </div>
-                    <ExternalLink className="mt-1.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                  </a>
+                    >
+                      {item.title}
+                    </h2>
+                    {item.summary && (
+                      <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-[var(--text-secondary)]">
+                        {item.summary}
+                      </p>
+                    )}
+                  </Link>
                 </article>
               ))}
             </section>

@@ -71,8 +71,8 @@ export default async function EntdeckenPage() {
         publishedAtMs: pub.getTime(),
         publishedLabel: formatGermanShortDateTime(pub),
         score: r.credibilityScore ?? 75,
-        href: r.canonicalUrl,
-        isExternal: true,
+        href: `/meldung/${r.id}`,
+        isExternal: false,
       };
     }),
   ];
