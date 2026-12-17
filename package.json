@@ -17,6 +17,7 @@
     "build:vinext": "vite build",
     "start:vinext": "vite preview",
     "deploy:vinext": "vinext-cloudflare deploy",
+    "deploy:staging": "vinext-cloudflare deploy --env staging",
     "test:coverage": "vitest run --coverage",
     "smoke": "node scripts/smoke.mjs"
   },

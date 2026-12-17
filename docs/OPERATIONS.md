@@ -19,17 +19,34 @@
 
 ## Deployment (Cloudflare Workers)
 
-1. Secrets setzen (nie in Dateien oder Commits):
+1. Secrets setzen (nie in Dateien oder Commits; Optionen für den Wert siehe `pnpm dlx cf workers secrets update --help`):
    ```bash
-   pnpm dlx cf secret put DATABASE_URL
-   pnpm dlx cf secret put SESSION_SECRET
-   pnpm dlx cf secret put ENCRYPTION_KEY
+   pnpm dlx cf workers secrets update DATABASE_URL
+   pnpm dlx cf workers secrets update SESSION_SECRET
+   pnpm dlx cf workers secrets update ENCRYPTION_KEY
    ```
 2. Vor jedem Deploy lokal prüfen: `pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm build:vinext`.
 3. Deploy: `pnpm deploy:vinext`.
 4. Danach: `BASE_URL=https://<deine-domain> pnpm smoke`.
 
-**Staging:** Zweiten Worker mit eigenem Namen und eigener Neon-Branch-Datenbank anlegen und dieselben Schritte zuerst dort ausführen.
+## Staging
+
+Staging ist ein eigener Worker `brief-staging` (aus `cloudflare.config.ts`, Mode `staging`) mit eigenen Secrets und einer eigenen Neon-Branch-Datenbank. Produktionsdaten werden nie berührt.
+
+Einmalig einrichten:
+
+1. Neon-Branch anlegen (Dashboard oder `neonctl branches create --name staging`) und dessen Connection-String kopieren.
+2. Secrets für den Staging-Worker setzen (andere Werte als in Produktion):
+   ```bash
+   pnpm dlx cf workers secrets update DATABASE_URL --mode staging
+   pnpm dlx cf workers secrets update SESSION_SECRET --mode staging
+   pnpm dlx cf workers secrets update ENCRYPTION_KEY --mode staging
+   pnpm dlx cf workers secrets update CRON_SECRET --mode staging
+   ```
+3. Deploy: `pnpm deploy:staging`
+4. Prüfen: `BASE_URL=https://brief-staging.<account>.workers.dev pnpm smoke`
+
+Ablauf bei jeder Änderung: erst Staging deployen und smoken, dann `pnpm deploy:vinext` für Produktion. Der Staging-Cron läuft wie in Produktion alle 15 Minuten, daher bei Bedarf KI-Schlüssel weglassen (Zero-AI-Modus).
 
 ## Rollback
 
