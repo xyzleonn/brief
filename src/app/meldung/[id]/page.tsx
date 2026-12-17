@@ -11,7 +11,7 @@ import { KeyFigures } from "@/components/key-figures";
 import { ensureArticleImage } from "@/lib/pipeline/images";
 import { classifyArticleCategory } from "@/lib/pipeline/classify";
 import { buildExtractiveArticle } from "@/lib/pipeline/extractive";
-import { extractArticleContent } from "@/lib/pipeline/firecrawl";
+import { extractArticleContent, looksLikeNavBoilerplate } from "@/lib/pipeline/firecrawl";
 import { getShellContext } from "@/lib/queries/shell";
 import { formatGermanShortDateTime } from "@/lib/timezone";
 import { estimateReadingTimeMinutes } from "@/lib/utils";
@@ -72,7 +72,9 @@ export default async function MeldungDetailPage({
 
   // Extract and cache full article text (without AI) if only RSS snippet exists
   const fullContent =
-    row.extractionMethod !== "rss" && row.extractedContent.length > 400
+    row.extractionMethod !== "rss" &&
+    row.extractedContent.length > 400 &&
+    !looksLikeNavBoilerplate(row.extractedContent)
       ? row.extractedContent
       : await extractArticleContent(row.id, {
           id: row.id,
