@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lte, lt, or } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, lt, or } from "drizzle-orm";
 import { db } from "@/db";
 import { rateLimits, scheduledJobs, sessions, userPreferences, users } from "@/db/schema";
 import { ensureBootstrapOwner } from "@/db/seed";
@@ -132,6 +132,23 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
   }
 
   const staleLockCutoff = new Date(now.getTime() - 10 * 60_000);
+  // A worker that dies mid-job never reaches the catch block below. Without this,
+  // such a job is re-claimed forever and starves every job behind it.
+  await db
+    .update(scheduledJobs)
+    .set({
+      status: "failed",
+      lockedAt: null,
+      lastError: "Abgebrochen: Worker beendet oder Zeitüberschreitung.",
+    })
+    .where(
+      and(
+        eq(scheduledJobs.status, "running"),
+        lt(scheduledJobs.lockedAt, staleLockCutoff),
+        gte(scheduledJobs.attempts, scheduledJobs.maxAttempts),
+      ),
+    );
+
   const dueJobs = await db
     .select()
     .from(scheduledJobs)
@@ -151,6 +168,7 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
         ),
       ),
     )
+    .orderBy(asc(scheduledJobs.nextRunAt), asc(scheduledJobs.id))
     .limit(5);
 
   let processed = 0;
