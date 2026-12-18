@@ -19,7 +19,8 @@
     "deploy:vinext": "vinext-cloudflare deploy",
     "deploy:staging": "vinext-cloudflare deploy --env staging",
     "test:coverage": "vitest run --coverage",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "check": "bash scripts/check.sh"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.141",
