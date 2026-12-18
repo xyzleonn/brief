@@ -14,6 +14,7 @@ const xmlParser = new XMLParser({
 });
 
 const robotsCache = new Map<string, { disallow: string[]; fetchedAt: number }>();
+const MAX_ROBOTS_CACHE = 200;
 
 export async function isAllowedByRobots(urlStr: string): Promise<boolean> {
   try {
@@ -26,16 +27,15 @@ export async function isAllowedByRobots(urlStr: string): Promise<boolean> {
       disallow = cached.disallow;
     } else {
       const robotsUrl = `${origin}/robots.txt`;
-      await assertSafeExternalUrl(robotsUrl);
-      const res = await fetch(robotsUrl, {
+      const res = await safeFetchText(robotsUrl, {
         headers: { "User-Agent": FEED_USER_AGENT },
-        redirect: "manual",
-        signal: AbortSignal.timeout(4000),
+        timeoutMs: 3500,
+        maxBytes: 100_000,
+        maxRedirects: 2,
       });
-      if (res.ok) {
-        const text = await res.text();
+      if (res.ok && res.text) {
         let inWildcard = false;
-        for (const rawLine of text.split(/\r?\n/)) {
+        for (const rawLine of res.text.split(/\r?\n/)) {
           const line = rawLine.split("#")[0].trim();
           if (!line) continue;
           const lower = line.toLowerCase();
@@ -47,6 +47,10 @@ export async function isAllowedByRobots(urlStr: string): Promise<boolean> {
             if (rule) disallow.push(rule);
           }
         }
+      }
+      if (robotsCache.size >= MAX_ROBOTS_CACHE) {
+        const firstKey = robotsCache.keys().next().value;
+        if (firstKey) robotsCache.delete(firstKey);
       }
       robotsCache.set(origin, { disallow, fetchedAt: Date.now() });
     }
@@ -61,9 +65,10 @@ export async function isAllowedByRobots(urlStr: string): Promise<boolean> {
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const FEED_CONCURRENCY = 4;
-// ~4 subrequests per source (robots, feed, insert, update); keeps one run under the
-// 50-subrequest Workers Free limit. Least recently fetched sources go first.
-const MAX_SOURCES_PER_RUN = 8;
+// ~4 subrequests per source (robots, feed, insert, update); 5 sources per 15-min
+// tick keeps every cron invocation safely under the 50-subrequest Workers Free cap
+// while rotating through all 15 sources every 45 minutes.
+const MAX_SOURCES_PER_RUN = 5;
 const FEED_USER_AGENT = "tageslage-news-bot/1.0 (+personal-reader)";
 
 /**
@@ -156,7 +161,7 @@ function extractText(val: unknown): string {
 }
 
 const AD_OR_PAYWALL_TITLE_RE =
-  /^(?:anzeige|werbung|heise-?angebot|deal|deals|sponsored|partnerangebot|advertorial)\s*[:|\-–—]|^(?:heise\+|golem\s*plus)\s*[|:\-–—]/i;
+  /^(?:anzeige|werbung|heise-?angebot|deal|deals|sponsored|partnerangebot|advertorial)\s*[:|\-–—]|^(?:heise\+|golem\s*plus)\s*[|:\-–—]|^\(g\+\)\s*/i;
 
 export function isSponsoredOrPaywallTitle(title: string): boolean {
   return AD_OR_PAYWALL_TITLE_RE.test(title.trim());
@@ -164,6 +169,10 @@ export function isSponsoredOrPaywallTitle(title: string): boolean {
 
 export function cleanFeedSummary(rawText: string, maxLength = 480): string {
   const cleaned = sanitizePlainText(rawText, maxLength * 2)
+    .replace(/\(Dokument,\s*öffnet ein neues Fenster\)/gi, "")
+    .replace(/\[\s*mehr\s*\]/gi, "")
+    .replace(/\s+mehr\s+(?=[A-ZÄÖÜ])/g, " ")
+    .replace(/([.!?…])\s+mehr\s*$/gi, "$1")
     .replace(/https?:\/\/\S+\.(?:mp4|webm|m3u8|jpg|jpeg|png|webp)\S*/gi, "")
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/\s*\([^)]{1,45},\s*[^)]{1,45}\)\s*$/g, "")

@@ -45,6 +45,29 @@ const STOP_WORDS = new Set([
   "are",
   "was",
   "new",
+  // Institutional & boilerplate words that otherwise merge unrelated parliamentary items
+  "bundestag",
+  "bundesregierung",
+  "gesetz",
+  "gesetzentwurf",
+  "antrag",
+  "anträge",
+  "dokument",
+  "öffnet",
+  "neues",
+  "fenster",
+  "fraktion",
+  "fraktionen",
+  "beschluss",
+  "beschließt",
+  "ausschuss",
+  "beratung",
+  "debatte",
+  "sitzung",
+  "plenum",
+  "mitteilung",
+  "mehr",
+  "deutschland",
 ]);
 
 export function tokenizeText(text: string): Set<string> {
@@ -87,7 +110,7 @@ export interface ArticleCluster {
 
 export function clusterArticles(
   items: ClusterableArticle[],
-  similarityThreshold = 0.24,
+  similarityThreshold = 0.32,
 ): ArticleCluster[] {
   const clusters: Array<{
     tokens: Set<string>;
@@ -95,7 +118,7 @@ export function clusterArticles(
   }> = [];
 
   for (const item of items) {
-    const tokens = tokenizeText(`${item.title} ${item.summarySnippet.slice(0, 220)}`);
+    const tokens = tokenizeText(`${item.title} ${item.summarySnippet.slice(0, 180)}`);
     let bestCluster: (typeof clusters)[number] | null = null;
     let bestSim = 0;
 
@@ -109,7 +132,6 @@ export function clusterArticles(
 
     if (bestCluster) {
       bestCluster.articles.push(item);
-      // Keep seed tokens frozen to prevent cluster topic drift
     } else {
       clusters.push({ tokens, articles: [item] });
     }
@@ -118,20 +140,28 @@ export function clusterArticles(
   const now = Date.now();
   return clusters
     .map((c) => {
-      const lead = c.articles[0];
+      // Rank articles inside a cluster by credibility and recency so the strongest source leads
+      const sortedArticles = [...c.articles].sort((a, b) => {
+        if (b.credibilityScore !== a.credibilityScore) {
+          return b.credibilityScore - a.credibilityScore;
+        }
+        return b.publishedAt.getTime() - a.publishedAt.getTime();
+      });
+      const lead = sortedArticles[0];
       const avgCredibility =
-        c.articles.reduce((sum, a) => sum + a.credibilityScore, 0) /
-        c.articles.length;
+        sortedArticles.reduce((sum, a) => sum + a.credibilityScore, 0) /
+        sortedArticles.length;
       const newestMs = Math.max(
-        ...c.articles.map((a) => a.publishedAt.getTime()),
+        ...sortedArticles.map((a) => a.publishedAt.getTime()),
       );
       const ageHours = Math.max(0.5, (now - newestMs) / 3_600_000);
       const freshnessScore = Math.max(10, 100 - ageHours * 3.5);
       const distinctSources = new Set(
-        c.articles.map((a) => a.sourceId ?? a.id),
+        sortedArticles.map((a) => a.sourceId ?? a.id),
       ).size;
       const multiSourceBonus = Math.min(25, Math.max(0, distinctSources - 1) * 10);
-      const priorityBonus = lead.priorityWeight * 4;
+      const maxPriority = Math.max(...sortedArticles.map((a) => a.priorityWeight));
+      const priorityBonus = maxPriority * 4;
 
       const importanceScore = Math.round(
         avgCredibility * 0.4 +
@@ -143,7 +173,7 @@ export function clusterArticles(
       const clusterKey = crypto
         .createHash("sha256")
         .update(
-          c.articles
+          sortedArticles
             .map((a) => a.id)
             .sort((a, b) => a - b)
             .join(","),
@@ -156,8 +186,96 @@ export function clusterArticles(
         topicLabel: lead.title,
         categorySlug: lead.categorySlug,
         importanceScore,
-        articles: c.articles,
+        articles: sortedArticles,
       };
     })
     .sort((a, b) => b.importanceScore - a.importanceScore);
+}
+
+export interface LiveGroupableItem {
+  id: number;
+  title: string;
+  summary: string;
+  sourceName: string;
+  sourceUrl: string;
+  contentHash?: string | null;
+}
+
+export interface RelatedSourceRef {
+  id: number;
+  sourceName: string;
+  title: string;
+}
+
+/**
+ * Deduplicates identical live articles (exact title / contentHash) and clusters
+ * closely related cross-publisher coverage so the 24/7 feed shows one clean lead
+ * card with "+ N weitere Quellen" instead of repeating the same wire story.
+ */
+export function groupLiveFeedItems<T extends LiveGroupableItem>(
+  items: T[],
+): Array<T & { relatedSources: RelatedSourceRef[] }> {
+  const seenTitleNorm = new Set<string>();
+  const seenContentHash = new Set<string>();
+  const deduped: T[] = [];
+
+  for (const item of items) {
+    const normTitle = item.title
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+    const samePublisherKey = `${item.sourceName.toLowerCase()}::${normTitle}`;
+    if (seenTitleNorm.has(samePublisherKey)) continue;
+    if (item.contentHash && seenContentHash.has(item.contentHash)) continue;
+    seenTitleNorm.add(samePublisherKey);
+    if (item.contentHash) seenContentHash.add(item.contentHash);
+    deduped.push(item);
+  }
+
+  const groups: Array<{
+    lead: T;
+    tokens: Set<string>;
+    relatedSources: RelatedSourceRef[];
+    publishers: Set<string>;
+  }> = [];
+
+  for (const item of deduped) {
+    const tokens = tokenizeText(item.title);
+    let matchedGroup: (typeof groups)[number] | null = null;
+    let bestSim = 0;
+
+    if (tokens.size >= 3) {
+      for (const g of groups) {
+        const sim = jaccardSimilarity(tokens, g.tokens);
+        if (sim >= 0.48 && sim > bestSim) {
+          bestSim = sim;
+          matchedGroup = g;
+        }
+      }
+    }
+
+    if (matchedGroup) {
+      // Only attach distinct publishers as corroborating sources; drop same-publisher dupes
+      if (!matchedGroup.publishers.has(item.sourceName)) {
+        matchedGroup.publishers.add(item.sourceName);
+        matchedGroup.relatedSources.push({
+          id: item.id,
+          sourceName: item.sourceName,
+          title: item.title,
+        });
+      }
+    } else {
+      groups.push({
+        lead: item,
+        tokens,
+        relatedSources: [],
+        publishers: new Set([item.sourceName]),
+      });
+    }
+  }
+
+  return groups.map((g) => ({
+    ...g.lead,
+    relatedSources: g.relatedSources,
+  }));
 }

@@ -11,7 +11,9 @@ import {
 
 export interface BookmarkedArticle {
   id: number;
-  slug: string;
+  kind: "briefing" | "live";
+  key: string;
+  href: string;
   headline: string;
   summary: string;
   categorySlug: string;
@@ -22,6 +24,8 @@ export interface BookmarkedArticle {
 }
 
 interface UnifiedBookmark {
+  id?: number;
+  kind?: "briefing" | "live";
   key: string;
   href: string;
   headline: string;
@@ -45,6 +49,7 @@ export function LesezeichenClient({
 }) {
   const [status, setStatus] = useState<"all" | "unread" | "read">("all");
   const [category, setCategory] = useState("alle");
+  const [removedServerKeys, setRemovedServerKeys] = useState<string[]>([]);
   const [localItems, setLocalItems] = useState<LocalBookmarkItem[]>([]);
 
   useEffect(() => {
@@ -70,19 +75,41 @@ export function LesezeichenClient({
     }
   }
 
+  async function removeServer(item: UnifiedBookmark) {
+    if (!item.id || !item.kind) return;
+    setRemovedServerKeys((curr) => [...curr, item.key]);
+    try {
+      const res = await fetch(`/api/articles/${item.id}/bookmark`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: item.kind }),
+      });
+      if (!res.ok) {
+        setRemovedServerKeys((curr) => curr.filter((k) => k !== item.key));
+      }
+    } catch {
+      setRemovedServerKeys((curr) => curr.filter((k) => k !== item.key));
+    }
+  }
+
   const combined = useMemo<UnifiedBookmark[]>(() => {
-    const serverEntries: UnifiedBookmark[] = articles.map((a) => ({
-      key: `briefing-${a.id}`,
-      href: `/artikel/${a.slug}`,
-      headline: a.headline,
-      summary: a.summary,
-      categorySlug: a.categorySlug,
-      categoryName: a.categoryName,
-      readingTimeMinutes: a.readingTimeMinutes,
-      publishedLabel: a.publishedLabel,
-      isRead: a.isRead,
-      isLocal: false,
-    }));
+    const removedSet = new Set(removedServerKeys);
+    const serverEntries: UnifiedBookmark[] = articles
+      .filter((a) => !removedSet.has(a.key))
+      .map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        key: a.key,
+        href: a.href,
+        headline: a.headline,
+        summary: a.summary,
+        categorySlug: a.categorySlug,
+        categoryName: a.categoryName,
+        readingTimeMinutes: a.readingTimeMinutes,
+        publishedLabel: a.publishedLabel,
+        isRead: a.isRead,
+        isLocal: false,
+      }));
 
     const serverKeys = new Set(serverEntries.map((s) => s.key));
     const localEntries: UnifiedBookmark[] = localItems
@@ -101,7 +128,7 @@ export function LesezeichenClient({
       }));
 
     return [...localEntries, ...serverEntries];
-  }, [articles, localItems]);
+  }, [articles, removedServerKeys, localItems]);
 
   const filtered = useMemo(() => {
     return combined.filter((a) => {
@@ -211,16 +238,16 @@ export function LesezeichenClient({
                         : "Ungelesen"}
                   </span>
                 </div>
-                {a.isLocal && (
-                  <button
-                    type="button"
-                    onClick={() => removeLocal(a.key)}
-                    aria-label="Lesezeichen entfernen"
-                    className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--status-alert)]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    a.isLocal ? removeLocal(a.key) : void removeServer(a)
+                  }
+                  aria-label="Lesezeichen entfernen"
+                  className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--status-alert)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </div>
               <Link href={a.href} className="group mt-1.5 block">
                 <h2 className="font-editorial text-xl font-medium group-hover:underline">

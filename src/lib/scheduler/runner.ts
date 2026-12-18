@@ -171,8 +171,9 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
 }> {
   const now = new Date();
   await enqueueDueJobs(now);
-  if (now.getUTCMinutes() < 15) {
-    // Roughly once per hour, independent of how often ticks arrive.
+  // Run cleanup in the :45 slot (never at :00 when morning/evening briefings fire)
+  // so Cloudflare Workers stays well below its 50-subrequest Free tier cap.
+  if (now.getUTCMinutes() >= 45) {
     await cleanupExpiredData(now).catch((err) =>
       console.error("[tageslage.scheduler] Cleanup fehlgeschlagen:", err),
     );
@@ -327,6 +328,17 @@ export async function tickScheduler(workerId = "web-cron"): Promise<{
       console.log(
         `[tageslage.scheduler] Job ${job.id} fertig in ${Date.now() - startedAt} ms`,
       );
+
+      // On Cloudflare Workers Free (50 subrequest cap), stop after any heavy job
+      // so the next 15-min tick finishes the remaining queue safely.
+      if (
+        isCloudflareWorkers() &&
+        (job.jobType === "rss_ingest" ||
+          job.jobType === "morning_briefing" ||
+          job.jobType === "evening_briefing")
+      ) {
+        break;
+      }
     } catch (err) {
       failed += 1;
       console.error(`[tageslage.scheduler] Job ${job.id} fehlgeschlagen:`, err);

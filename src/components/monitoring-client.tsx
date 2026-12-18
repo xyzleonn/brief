@@ -145,8 +145,30 @@ export function MonitoringClient({
       {/* Topic List */}
       <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         {filtered.length === 0 ? (
-          <div className="p-8 text-center text-sm text-[var(--text-secondary)]">
-            Keine Themen in dieser Ansicht.
+          <div className="p-8 text-center">
+            {isGuest && topics.length === 0 ? (
+              <div className="mx-auto max-w-md space-y-3">
+                <p className="font-editorial text-lg font-medium text-[var(--text-primary)]">
+                  Persönliche Themen-Beobachtung
+                </p>
+                <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Mit einem kostenlosen Sync-Token kannst du laufende Gesetze,
+                  Verfahren oder Produkte gezielt beobachten lassen und wirst
+                  nur bei verifizierten Änderungen informiert.
+                </p>
+                <Link
+                  href="/konto"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-ink)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink-fg)] hover:opacity-90"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Sync-Token erstellen</span>
+                </Link>
+              </div>
+            ) : (
+              <p className="text-sm text-[var(--text-secondary)]">
+                Keine Themen in dieser Ansicht.
+              </p>
+            )}
           </div>
         ) : (
           filtered.map((t) => (

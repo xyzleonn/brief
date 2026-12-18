@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { interests, sessions, users } from "@/db/schema";
+import { bookmarks, interests, sessions, userPreferences, users } from "@/db/schema";
 import {
   ensureBootstrapOwner,
   seedDemoBriefingIfEmpty,
@@ -17,6 +17,7 @@ import { slugify } from "@/lib/utils";
 
 const CreateTokenSchema = z.object({
   name: z.string().min(1).max(60).optional(),
+  preferredLanguage: z.enum(["all", "de", "en"]).optional(),
   selectedTopics: z
     .array(
       z.object({
@@ -27,9 +28,11 @@ const CreateTokenSchema = z.object({
     )
     .max(30)
     .optional(),
+  localBookmarkRawIds: z.array(z.number().int().positive()).max(50).optional(),
 });
 
 export async function POST(request: Request) {
+  await ensureBootstrapOwner();
   const ip = getClientIp(request);
   const rl = await checkRateLimitPersistent(`token-create:${ip}`, 15, 60_000);
   if (!rl.allowed) {
@@ -39,7 +42,6 @@ export async function POST(request: Request) {
     );
   }
 
-  await ensureBootstrapOwner();
   const body = await request.json().catch(() => ({}));
   const parsed = CreateTokenSchema.safeParse(body);
   const name = parsed.success && parsed.data.name ? parsed.data.name.trim() : "Leser";
@@ -63,6 +65,34 @@ export async function POST(request: Request) {
     });
 
   await seedUserDefaults(user.id);
+
+  // Persist visitor language preference if already chosen locally
+  if (parsed.success && parsed.data.preferredLanguage) {
+    await db
+      .update(userPreferences)
+      .set({
+        preferredLanguage: parsed.data.preferredLanguage,
+        updatedAt: new Date(),
+      })
+      .where(eq(userPreferences.userId, user.id));
+  }
+
+  // Migrate locally bookmarked live articles into the new Sync-Token account
+  if (
+    parsed.success &&
+    parsed.data.localBookmarkRawIds &&
+    parsed.data.localBookmarkRawIds.length > 0
+  ) {
+    await db
+      .insert(bookmarks)
+      .values(
+        parsed.data.localBookmarkRawIds.map((rawArticleId) => ({
+          userId: user.id,
+          rawArticleId,
+        })),
+      )
+      .onConflictDoNothing();
+  }
 
   // If visitor already picked topics locally, apply them immediately
   if (parsed.success && parsed.data.selectedTopics && parsed.data.selectedTopics.length > 0) {

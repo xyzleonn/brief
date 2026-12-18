@@ -50,7 +50,13 @@ function subscribe(onChange: () => void) {
   };
 }
 
-export function ThemeToggle({ compact = false }: { compact?: boolean }) {
+export function ThemeToggle({
+  compact = false,
+  isGuest = true,
+}: {
+  compact?: boolean;
+  isGuest?: boolean;
+}) {
   const mode = useSyncExternalStore<ThemeMode>(
     subscribe,
     readStoredMode,
@@ -60,6 +66,13 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const selectMode = (next: ThemeMode) => {
     applyColorScheme(next);
     listeners.forEach((l) => l());
+    if (!isGuest) {
+      fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ theme: next }),
+      }).catch(() => null);
+    }
   };
 
   if (compact) {

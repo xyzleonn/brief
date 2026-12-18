@@ -8,27 +8,44 @@ const AI_RE =
   /(?:\b(?:ki|künstliche intelligenz|chatgpt|openai|gemini|claude|anthropic|llm|llms|sprachmodell(?:e|en)?|deepmind|perplexity|copilot|midjourney|mistral|llama|hugging\s?face|stable diffusion|sora|ai-agent|ki-agent(?:en)?|ki-chip(?:s)?|ki-modell(?:e)?|ki-gesetz|ai act)\b|(?<![a-zäöüß])ki-[a-zäöüß]+)/i;
 
 const GAMING_RE =
-  /\b(?:steam|playstation|ps5|xbox|nintendo|switch\s?2|gaming|videospiel(?:e|en)?|spiele-?release|dlc|esports|e-sport|unreal engine|valve|ubisoft|rockstar games|ea sports|game pass|handheld-konsole)\b/i;
+  /\b(?:steam|playstation|ps5|xbox|nintendo|switch\s?2|gaming|videospiel(?:e|en)?|spiele-?release|starter-?version|spieler\s+gesucht|dlc|esports|e-sport|unreal engine|valve|ubisoft|rockstar games|ea sports|game pass|handheld-konsole|bungie|marathon)\b/i;
 
 const WIRTSCHAFT_RE =
-  /\b(?:ezb|leitzins|inflation|dax|börse|aktie(?:n)?|konjunktur|rezession|bip|bundesbank|fed|zoll|zölle|handelskrieg|insolvenz|quartalszahlen|milliarden(?:euro|dollar)|wirtschaftswachstum|arbeitsmarkt|tarifvertrag)\b/i;
+  /\b(?:ezb|leitzins|inflation|dax|börse|aktie(?:n)?|konjunktur|rezession|bip|bundesbank|fed|zoll|zölle|handelskrieg|insolvenz|quartalszahlen|milliarden(?:euro|dollar)|wirtschaftswachstum|arbeitsmarkt|tarifvertrag|steuer(?:n|recht)?|haushalt)\b/i;
+
+const DEUTSCHLAND_RE =
+  /\b(?:deutschland|bundestag|bundesregierung|bundesrat|bundesverfassungsgericht|bgh|nrw|nordrhein-westfalen|bayern|berlin|hamburg|münchen|köln|düsseldorf|frankfurt|stuttgart|leipzig|ruhrgebiet|wdr|landtag|ministerpräsident|kanzler|innenminister|union|spd|grüne|fdp|afd|linke)\b/i;
 
 const TECH_RE =
-  /\b(?:linux|windows|macos|android|ios|github|open\s?source|programmier|typescript|javascript|python|rust|docker|kubernetes|cloud|cyber(?:sicherheit|angriff)|sicherheitslücke|zero-day|patchday|prozessor|cpu|gpu|grafikkarte|ssd|router|smartphone|halbleiter|chipfabrik)\b/i;
+  /\b(?:linux|windows|macos|android|ios|github|open\s?source|programmier|typescript|javascript|python|rust|docker|kubernetes|cloud|cyber(?:sicherheit|angriff)|sicherheitslücke|zero-day|patchday|prozessor|cpu|gpu|grafikkarte|ssd|router|smartphone|halbleiter|chipfabrik|mobilfunk|5g|datenleck)\b/i;
 
 const GESELLSCHAFT_RE =
-  /\b(?:psychologie|mentale gesundheit|depression|bildung|schule|universität|arbeitswelt|demografie|sozialstaat|kultur|medienkompetenz|einsamkeit|suchtgefahr|familie|gesundheitssystem|pflege)\b/i;
+  /\b(?:psychologie|mentale gesundheit|depression|bildung|schule|universität|arbeitswelt|demografie|sozialstaat|kultur|medienkompetenz|einsamkeit|suchtgefahr|familie|gesundheitssystem|pflege|ausbildung|schulabgänger)\b/i;
+
+const WISSENSCHAFT_KLIMA_RE =
+  /\b(?:klima(?:wandel|schutz|politik)?|energiewende|co2|photovoltaik|windkraft|raumfahrt|esa|nasa|forschung|studie|medizin|impfstoff|exoplanet|physik|biologie|umweltschutz)\b/i;
+
+const CYBER_NETZ_RE =
+  /\b(?:cybersicherheit|cyberangriff|datenschutz|dsgvo|vorratsdatenspeicherung|ip-adressspeicherung|datenleck|sicherheitslücke|ransomware|phishing|verschlüsselung|netzpolitik|cookie-?banner|tracking)\b/i;
+
+const SPORT_RE =
+  /\b(?:bundesliga|champions league|dfb|fußball|formel\s?1|tennis|olympia|weltmeisterschaft|europameisterschaft|handball|basketball|eishockey|biathlon|motorsport)\b/i;
 
 export function classifyArticleCategory(
   title: string,
   summary: string,
   fallbackSlug: string | null | undefined,
 ): string {
-  const base = fallbackSlug || "politik-weltgeschehen";
+  const rawBase = fallbackSlug || "politik-weltgeschehen";
+  const base = rawBase === "deutschland-nrw" ? "deutschland" : rawBase;
   const text = `${title} ${summary.slice(0, 260)}`;
 
   // High-signal cross-cutting topics override generic tech/news source defaults
-  if (AI_RE.test(title) || (AI_RE.test(text) && (base === "technologie-programmierung" || base === "ki-chatgpt"))) {
+  if (
+    AI_RE.test(title) ||
+    (AI_RE.test(text) &&
+      (base === "technologie-programmierung" || base === "ki-chatgpt"))
+  ) {
     return "ki-chatgpt";
   }
 
@@ -36,7 +53,11 @@ export function classifyArticleCategory(
     return "gaming";
   }
 
-  if (base === "technologie-programmierung" && GAMING_RE.test(title) && !AI_RE.test(title)) {
+  if (
+    base === "technologie-programmierung" &&
+    GAMING_RE.test(title) &&
+    !AI_RE.test(title)
+  ) {
     return "gaming";
   }
 
@@ -45,9 +66,33 @@ export function classifyArticleCategory(
     if (AI_RE.test(title)) return "ki-chatgpt";
     if (GESELLSCHAFT_RE.test(title)) return "gesellschaft-psychologie";
     if (TECH_RE.test(title)) return "technologie-programmierung";
+    if (DEUTSCHLAND_RE.test(title)) return "deutschland";
   }
 
   return base;
+}
+
+/**
+ * Checks whether an article matches a user's selected/custom interest slug or name
+ * (used for standard categories, suggested extra topics, and freeform custom topics).
+ */
+export function matchesUserInterest(
+  item: { title: string; summary: string; categorySlug: string },
+  interest: { slug: string; name: string },
+): boolean {
+  if (item.categorySlug === interest.slug) return true;
+  const hay = `${item.title} ${item.summary.slice(0, 260)}`;
+  if (interest.slug === "wissenschaft-klima") return WISSENSCHAFT_KLIMA_RE.test(hay);
+  if (interest.slug === "cybersicherheit-netzpolitik") return CYBER_NETZ_RE.test(hay);
+  if (interest.slug === "sport-motorsport") return SPORT_RE.test(hay);
+
+  const keywords = interest.name
+    .toLowerCase()
+    .split(/[\s,&/+-]+/)
+    .filter((w) => w.length >= 4);
+  if (keywords.length === 0) return false;
+  const lowerHay = hay.toLowerCase();
+  return keywords.some((kw) => lowerHay.includes(kw));
 }
 
 const TREND_STOP_WORDS = new Set([
@@ -137,6 +182,24 @@ const TREND_STOP_WORDS = new Set([
   "about",
   "update",
   "news",
+  "schutz",
+  "anträge",
+  "antrag",
+  "folgen",
+  "pläne",
+  "start",
+  "fokus",
+  "kritik",
+  "debatte",
+  "gesetz",
+  "urteil",
+  "frage",
+  "fragen",
+  "thema",
+  "themen",
+  "bericht",
+  "meldung",
+  "wegen",
 ]);
 
 /**

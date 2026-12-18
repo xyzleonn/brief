@@ -21,7 +21,14 @@ export default async function ArchivPage() {
   const articleRows =
     ids.length > 0
       ? await db
-          .select()
+          .select({
+            id: generatedArticles.id,
+            briefingId: generatedArticles.briefingId,
+            slug: generatedArticles.slug,
+            headline: generatedArticles.headline,
+            categoryName: generatedArticles.categoryName,
+            summary: generatedArticles.summary,
+          })
           .from(generatedArticles)
           .where(inArray(generatedArticles.briefingId, ids))
           .orderBy(desc(generatedArticles.significanceScore))
@@ -51,6 +58,7 @@ export default async function ArchivPage() {
       isGuest={shell.isGuest}
       userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
+      unreadNotificationCount={shell.unreadNotificationCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}
     >

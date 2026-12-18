@@ -91,6 +91,7 @@ export async function runMonitoringChecks(opts: {
       .limit(1),
   ]);
   const allowServerKeys = userRow?.role === "owner";
+  const userKeys = decryptUserApiKeys(prefs?.encryptedApiKeys);
 
   const since = new Date(now.getTime() - 48 * 3_600_000);
   const recentRaw = await db
@@ -204,7 +205,7 @@ export async function runMonitoringChecks(opts: {
       userId: opts.userId,
       task: "verification",
       aiConfig: prefs?.aiConfig ?? DEFAULT_AI_CONFIG,
-      userKeys: decryptUserApiKeys(prefs?.encryptedApiKeys),
+      userKeys,
       allowServerKeys,
       schema: MonitoringAssessmentSchema,
       system: `Du prüfst Nachrichten auf wesentliche, verifizierte Änderungen für ein Monitoring-Thema in Deutsch.
@@ -299,6 +300,13 @@ ${context}`,
         .where(eq(monitoringTopics.id, topic.id));
 
       if (topic.notifyOnChange) {
+        await db.insert(notifications).values({
+          userId: opts.userId,
+          title: `Monitoring-Update: ${topic.title}`,
+          body: lead.title,
+          linkUrl: `/monitoring/${topic.id}`,
+          type: "monitoring",
+        });
         await sendPushToUser(opts.userId, {
           title: `Monitoring: ${topic.title}`,
           body: lead.title,

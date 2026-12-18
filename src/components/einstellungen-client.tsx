@@ -14,7 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { AiConfig } from "@/db/schema";
-import type { ProviderStatus } from "@/lib/ai/providers";
+import type { ProviderStatus } from "@/lib/ai/provider-meta";
 import { cn, slugify } from "@/lib/utils";
 import { ThemeToggle } from "./theme-toggle";
 
@@ -51,6 +51,7 @@ interface EinstellungenProps {
   isGuest: boolean;
   isOwner: boolean;
   initialInterests: InterestItem[];
+  initialPreferredLanguage?: "all" | "de" | "en";
   initialMorningTime: string;
   initialEveningTime: string;
   initialDepth: "lean" | "balanced" | "deep";
@@ -146,6 +147,9 @@ export function EinstellungenClient(props: EinstellungenProps) {
   }, [props.isGuest]);
 
   // Schedule & Limits
+  const [preferredLanguage, setPreferredLanguage] = useState<"all" | "de" | "en">(
+    props.initialPreferredLanguage ?? "all",
+  );
   const [morningTime, setMorningTime] = useState(props.initialMorningTime);
   const [eveningTime, setEveningTime] = useState(props.initialEveningTime);
   const [depth, setDepth] = useState(props.initialDepth);
@@ -619,19 +623,56 @@ export function EinstellungenClient(props: EinstellungenProps) {
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-4">
+            <div>
+              <p className="text-xs font-medium text-[var(--text-secondary)]">
+                Quellen-Sprache
+              </p>
+              <p className="text-xs text-[var(--text-muted)]">
+                Steuert die Sprachauswahl für Live-Feed, Entdecken und Briefings.
+              </p>
+            </div>
+            <div className="inline-flex rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 text-xs">
+              {(
+                [
+                  { id: "all", label: "Alle" },
+                  { id: "de", label: "Deutsch" },
+                  { id: "en", label: "International" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={props.isGuest}
+                  aria-pressed={preferredLanguage === opt.id}
+                  onClick={() => setPreferredLanguage(opt.id)}
+                  className={cn(
+                    "rounded px-2.5 py-1 font-medium disabled:opacity-60",
+                    preferredLanguage === opt.id
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)]",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <button
             type="button"
             disabled={saving || props.isGuest}
             onClick={() =>
               void savePayload(
                 {
+                  preferredLanguage,
                   morningTime,
                   eveningTime,
                   researchDepth: depth,
                   dailyTokenLimit: tokenLimit,
                   dailySpendLimitUsd: spendLimit,
                 },
-                "Zeitplan und Kostenlimits gespeichert.",
+                "Zeitplan, Quellen-Sprache und Kostenlimits gespeichert.",
               )
             }
             className="rounded-md bg-[var(--accent-ink)] px-4 py-2 text-xs font-medium text-[var(--accent-ink-fg)] disabled:opacity-50"
@@ -672,10 +713,13 @@ export function EinstellungenClient(props: EinstellungenProps) {
           </div>
 
           <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+            <p className="text-xs text-[var(--text-secondary)]">
+              Klassifikation und Deduplizierung laufen lokal ohne KI-Kosten.
+              Optionale KI-Modelle werden ausschließlich für redaktionelle
+              Synthese und Fakten- bzw. Monitoring-Prüfung genutzt.
+            </p>
             {(
               [
-                { key: "research", label: "Recherche & Analyse" },
-                { key: "classification", label: "Klassifikation & Deduplizierung" },
                 { key: "summarization", label: "Redaktionelle Synthese" },
                 { key: "verification", label: "Fakten- & Monitoring-Prüfung" },
               ] as const
@@ -937,7 +981,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
                 Hell, Dunkel oder automatisch nach Systemeinstellung.
               </p>
             </div>
-            <ThemeToggle />
+            <ThemeToggle isGuest={props.isGuest} />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-4">
@@ -1035,7 +1079,7 @@ export function EinstellungenClient(props: EinstellungenProps) {
               type="button"
               disabled={generating || props.isGuest}
               onClick={() => triggerBriefing("morning")}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-ink)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink-fg)] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-ink)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink-fg)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <RefreshCw
                 className={cn("h-3.5 w-3.5", generating && "animate-spin")}
@@ -1046,8 +1090,11 @@ export function EinstellungenClient(props: EinstellungenProps) {
               type="button"
               disabled={generating || props.isGuest}
               onClick={() => triggerBriefing("evening")}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:opacity-45"
             >
+              <RefreshCw
+                className={cn("h-3.5 w-3.5", generating && "animate-spin")}
+              />
               <span>Jetzt Abend-Briefing generieren</span>
             </button>
           </div>

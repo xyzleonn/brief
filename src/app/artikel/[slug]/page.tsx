@@ -43,53 +43,61 @@ export default async function ArticleDetailPage({
     notFound();
   }
 
-  const citations = await db
-    .select()
-    .from(sourceCitations)
-    .where(eq(sourceCitations.articleId, article.id));
+  const [citations, revisions, bookmarkRows] = await Promise.all([
+    db
+      .select()
+      .from(sourceCitations)
+      .where(eq(sourceCitations.articleId, article.id)),
+    db
+      .select()
+      .from(articleRevisions)
+      .where(eq(articleRevisions.articleId, article.id))
+      .orderBy(desc(articleRevisions.version)),
+    !shell.isGuest && shell.user
+      ? db
+          .select({ id: bookmarks.id })
+          .from(bookmarks)
+          .where(
+            and(
+              eq(bookmarks.userId, shell.user.id),
+              eq(bookmarks.articleId, article.id),
+            ),
+          )
+          .limit(1)
+      : Promise.resolve([]),
+  ]);
+
+  const bookmarkRow = bookmarkRows[0] ?? null;
 
   // Older articles have no stored image: fall back to the images of their sources.
   let imageUrl = article.imageUrl;
   if (!imageUrl) {
-    const ids = citations.map((c) => c.rawArticleId).filter((v): v is number => v !== null);
+    const ids = citations
+      .map((c) => c.rawArticleId)
+      .filter((v): v is number => v !== null);
     if (ids.length > 0) {
       const raws = await db
-        .select({ id: rawArticles.id, url: rawArticles.canonicalUrl, imageUrl: rawArticles.imageUrl })
+        .select({
+          id: rawArticles.id,
+          url: rawArticles.canonicalUrl,
+          imageUrl: rawArticles.imageUrl,
+        })
         .from(rawArticles)
         .where(inArray(rawArticles.id, ids));
       imageUrl =
         raws.find((r) => r.imageUrl)?.imageUrl ??
-        (raws[0] ? await ensureArticleImage(raws[0].id, raws[0].url, null) : null);
+        (raws[0]
+          ? await ensureArticleImage(raws[0].id, raws[0].url, null)
+          : null);
     }
   }
-
-  const revisions = await db
-    .select()
-    .from(articleRevisions)
-    .where(eq(articleRevisions.articleId, article.id))
-    .orderBy(desc(articleRevisions.version));
-
-  const bookmarkRow =
-    !shell.isGuest && shell.user
-      ? (
-          await db
-            .select({ id: bookmarks.id })
-            .from(bookmarks)
-            .where(
-              and(
-                eq(bookmarks.userId, shell.user.id),
-                eq(bookmarks.articleId, article.id),
-              ),
-            )
-            .limit(1)
-        )[0]
-      : null;
 
   return (
     <AppShell
       isGuest={shell.isGuest}
       userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
+      unreadNotificationCount={shell.unreadNotificationCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}
     >

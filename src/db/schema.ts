@@ -429,7 +429,13 @@ export const monitoringEvents = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("monitoring_events_topic_idx").on(table.topicId)],
+  (table) => [
+    index("monitoring_events_topic_idx").on(table.topicId),
+    index("monitoring_events_topic_detected_idx").on(
+      table.topicId,
+      table.detectedAt,
+    ),
+  ],
 );
 
 // ============================================================================
@@ -443,15 +449,22 @@ export const bookmarks = pgTable(
     userId: integer("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    articleId: integer("article_id")
-      .notNull()
-      .references(() => generatedArticles.id, { onDelete: "cascade" }),
+    articleId: integer("article_id").references(() => generatedArticles.id, {
+      onDelete: "cascade",
+    }),
+    rawArticleId: integer("raw_article_id").references(() => rawArticles.id, {
+      onDelete: "cascade",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [
     uniqueIndex("bookmarks_user_article_idx").on(table.userId, table.articleId),
+    uniqueIndex("bookmarks_user_raw_article_idx").on(
+      table.userId,
+      table.rawArticleId,
+    ),
   ],
 );
 
@@ -541,23 +554,33 @@ export const scheduledJobs = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("scheduled_jobs_status_next_idx").on(table.status, table.nextRunAt)],
+  (table) => [
+    index("scheduled_jobs_status_next_idx").on(table.status, table.nextRunAt),
+    index("scheduled_jobs_status_completed_idx").on(
+      table.status,
+      table.completedAt,
+    ),
+  ],
 );
 
-export const researchRuns = pgTable("research_runs", {
-  id: serial("id").primaryKey(),
-  runType: text("run_type").notNull(), // 'morning_briefing' | 'evening_briefing' | 'rss_ingest' | 'monitoring_check' | 'manual'
-  status: text("status").notNull().default("running"), // 'running' | 'completed' | 'failed'
-  articlesDiscovered: integer("articles_discovered").notNull().default(0),
-  articlesDeduplicated: integer("articles_deduplicated").notNull().default(0),
-  clustersFormed: integer("clusters_formed").notNull().default(0),
-  articlesPublished: integer("articles_published").notNull().default(0),
-  errorMessage: text("error_message"),
-  startedAt: timestamp("started_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  finishedAt: timestamp("finished_at", { withTimezone: true }),
-});
+export const researchRuns = pgTable(
+  "research_runs",
+  {
+    id: serial("id").primaryKey(),
+    runType: text("run_type").notNull(), // 'morning_briefing' | 'evening_briefing' | 'rss_ingest' | 'monitoring_check' | 'manual'
+    status: text("status").notNull().default("running"), // 'running' | 'completed' | 'failed'
+    articlesDiscovered: integer("articles_discovered").notNull().default(0),
+    articlesDeduplicated: integer("articles_deduplicated").notNull().default(0),
+    clustersFormed: integer("clusters_formed").notNull().default(0),
+    articlesPublished: integer("articles_published").notNull().default(0),
+    errorMessage: text("error_message"),
+    startedAt: timestamp("started_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [index("research_runs_started_idx").on(table.startedAt)],
+);
 
 export const aiUsageLogs = pgTable(
   "ai_usage_logs",
@@ -580,14 +603,21 @@ export const aiUsageLogs = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("ai_usage_logs_created_idx").on(table.createdAt)],
+  (table) => [
+    index("ai_usage_logs_created_idx").on(table.createdAt),
+    index("ai_usage_logs_user_created_idx").on(table.userId, table.createdAt),
+  ],
 );
 
 // ============================================================================
 // Rate limits (shared across Worker isolates and restarts)
 // ============================================================================
-export const rateLimits = pgTable("rate_limits", {
-  key: text("key").primaryKey(),
-  count: integer("count").notNull().default(0),
-  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
-});
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull().default(0),
+    resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("rate_limits_reset_idx").on(table.resetAt)],
+);

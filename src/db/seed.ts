@@ -218,46 +218,54 @@ export async function seedSourcesIfEmpty(): Promise<void> {
     return;
   }
 
-  // Self-heal known broken/moved default RSS endpoints and source categories on existing databases.
-  await Promise.all([
-    db
-      .update(sources)
-      .set({
-        name: "Bundesregierung",
-        url: "https://www.bundesregierung.de",
-        feedUrl:
-          "https://www.bundesregierung.de/service/rss/breg-de/1151246/feed.xml",
-        lastError: null,
-        errorCount: 0,
-      })
-      .where(
-        eq(
-          sources.feedUrl,
-          "https://www.bundesverfassungsgericht.de/SiteGlobals/Functions/RSSFeed/DE/RSSNewsfeed/RSSNewsfeed.xml",
-        ),
-      ),
-    db
-      .update(sources)
-      .set({
-        name: "Tagesschau Gesellschaft",
-        url: "https://www.tagesschau.de/inland/gesellschaft",
-        feedUrl: "https://www.tagesschau.de/inland/gesellschaft/index~rss2.xml",
-        lastError: null,
-        errorCount: 0,
-      })
-      .where(
-        eq(
-          sources.feedUrl,
-          "https://www.deutschlandfunkkultur.de/aktuell-100.rss",
-        ),
-      ),
-    db
-      .update(sources)
-      .set({ categorySlug: "technologie-programmierung" })
-      .where(eq(sources.feedUrl, "https://www.computerbase.de/rss/news.xml")),
-  ]);
+  // Fast check: only run one-time legacy migrations when legacy rows actually exist.
+  const [legacyCheck] = await db
+    .select({
+      hasBrokenFeed: sql<boolean>`EXISTS (SELECT 1 FROM sources WHERE feed_url IN ('https://www.bundesverfassungsgericht.de/SiteGlobals/Functions/RSSFeed/DE/RSSNewsfeed/RSSNewsfeed.xml', 'https://www.deutschlandfunkkultur.de/aktuell-100.rss'))`,
+      hasLegacyNrw: sql<boolean>`EXISTS (SELECT 1 FROM interests WHERE slug = 'deutschland-nrw') OR EXISTS (SELECT 1 FROM sources WHERE category_slug = 'deutschland-nrw') OR EXISTS (SELECT 1 FROM generated_articles WHERE category_slug = 'deutschland-nrw') OR EXISTS (SELECT 1 FROM monitoring_topics WHERE slug = 'ip-adressspeicherung-in-deutschland' AND is_default = true)`,
+    })
+    .from(sources)
+    .limit(1);
 
-  await migrateToNeutralDefaults();
+  if (legacyCheck?.hasBrokenFeed) {
+    await Promise.all([
+      db
+        .update(sources)
+        .set({
+          name: "Bundesregierung",
+          url: "https://www.bundesregierung.de",
+          feedUrl:
+            "https://www.bundesregierung.de/service/rss/breg-de/1151246/feed.xml",
+          lastError: null,
+          errorCount: 0,
+        })
+        .where(
+          eq(
+            sources.feedUrl,
+            "https://www.bundesverfassungsgericht.de/SiteGlobals/Functions/RSSFeed/DE/RSSNewsfeed/RSSNewsfeed.xml",
+          ),
+        ),
+      db
+        .update(sources)
+        .set({
+          name: "Tagesschau Gesellschaft",
+          url: "https://www.tagesschau.de/inland/gesellschaft",
+          feedUrl: "https://www.tagesschau.de/inland/gesellschaft/index~rss2.xml",
+          lastError: null,
+          errorCount: 0,
+        })
+        .where(
+          eq(
+            sources.feedUrl,
+            "https://www.deutschlandfunkkultur.de/aktuell-100.rss",
+          ),
+        ),
+    ]);
+  }
+
+  if (legacyCheck?.hasLegacyNrw) {
+    await migrateToNeutralDefaults();
+  }
 }
 
 /**
@@ -452,6 +460,7 @@ export async function seedDemoBriefingIfEmpty(userId: number): Promise<void> {
 
 const globalForSeed = globalThis as unknown as {
   __briefOwnerId?: number;
+  __briefOwnerPromise?: Promise<number>;
 };
 
 export async function ensureBootstrapOwner(): Promise<number> {
@@ -459,30 +468,57 @@ export async function ensureBootstrapOwner(): Promise<number> {
   if (globalForSeed.__briefOwnerId) {
     return globalForSeed.__briefOwnerId;
   }
-  await seedSourcesIfEmpty();
-
-  const existing = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.role, "owner"))
-    .limit(1);
-  if (existing.length > 0) {
-    globalForSeed.__briefOwnerId = existing[0].id;
-    return existing[0].id;
+  if (globalForSeed.__briefOwnerPromise) {
+    return globalForSeed.__briefOwnerPromise;
   }
 
-  const [owner] = await db
-    .insert(users)
-    .values({
-      email: null,
-      name: "Redaktion",
-      passwordHash: "",
-      role: "owner",
-    })
-    .returning({ id: users.id });
+  const init = (async () => {
+    // Fast path for already-initialized production databases: single query check
+    const existing = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.role, "owner"))
+      .limit(1);
 
-  await seedUserDefaults(owner.id);
-  await seedDemoBriefingIfEmpty(owner.id);
-  globalForSeed.__briefOwnerId = owner.id;
-  return owner.id;
+    if (existing.length > 0) {
+      globalForSeed.__briefOwnerId = existing[0].id;
+      return existing[0].id;
+    }
+
+    await seedSourcesIfEmpty();
+
+    const [owner] = await db
+      .insert(users)
+      .values({
+        email: null,
+        name: "Redaktion",
+        passwordHash: "",
+        role: "owner",
+      })
+      .onConflictDoNothing()
+      .returning({ id: users.id });
+
+    if (!owner) {
+      const [raced] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.role, "owner"))
+        .limit(1);
+      if (!raced) throw new Error("Owner konnte nicht initialisiert werden.");
+      globalForSeed.__briefOwnerId = raced.id;
+      return raced.id;
+    }
+
+    await seedUserDefaults(owner.id);
+    await seedDemoBriefingIfEmpty(owner.id);
+    globalForSeed.__briefOwnerId = owner.id;
+    return owner.id;
+  })();
+
+  globalForSeed.__briefOwnerPromise = init.catch((err) => {
+    globalForSeed.__briefOwnerPromise = undefined;
+    throw err;
+  });
+
+  return globalForSeed.__briefOwnerPromise;
 }

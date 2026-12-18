@@ -55,7 +55,7 @@ export function ArticleActions({
   const [bookmarked, setBookmarked] = useState(initialBookmarked);
   const [copied, setCopied] = useState(false);
 
-  const useLocalStorage = isGuest || kind === "live";
+  const useLocalStorage = isGuest;
   const localKey = localMeta?.key ?? `${kind}-${articleId}`;
 
   useEffect(() => {
@@ -111,6 +111,8 @@ export function ArticleActions({
     try {
       const res = await fetch(`/api/articles/${articleId}/bookmark`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind }),
       });
       if (res.ok) {
         const data = (await res.json()) as { bookmarked: boolean };

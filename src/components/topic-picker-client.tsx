@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, Check, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -55,6 +55,51 @@ export function TopicPickerClient({
   const [language, setLanguage] = useState<"all" | "de" | "en">(initialLanguage);
   const [customTopic, setCustomTopic] = useState("");
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Hydrate previously saved guest selections from localStorage without overwriting them
+  useEffect(() => {
+    if (!isGuest) return;
+    try {
+      const raw = localStorage.getItem("tageslage_visitor_topics");
+      if (raw) {
+        const saved = JSON.parse(raw) as Array<{
+          slug: string;
+          name: string;
+          priority?: number;
+        }>;
+        if (Array.isArray(saved) && saved.length > 0) {
+          const savedSlugs = new Set(saved.map((s) => s.slug));
+          // eslint-disable-next-line react-hooks/set-state-in-effect
+          setTopics((prev) => {
+            const updated = prev.map((t) => ({
+              ...t,
+              enabled: savedSlugs.has(t.slug),
+            }));
+            const existingSlugs = new Set(updated.map((u) => u.slug));
+            for (const s of saved) {
+              if (!existingSlugs.has(s.slug)) {
+                updated.push({
+                  slug: s.slug,
+                  name: s.name,
+                  description: "Eigenes Wunsch-Thema",
+                  enabled: true,
+                  priority: s.priority ?? 8,
+                });
+              }
+            }
+            return updated;
+          });
+        }
+      }
+      const savedLang = localStorage.getItem("tageslage_visitor_lang");
+      if (savedLang === "all" || savedLang === "de" || savedLang === "en") {
+        setLanguage(savedLang);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [isGuest]);
 
   function toggleTopic(slug: string) {
     setTopics((prev) =>
@@ -92,6 +137,7 @@ export function TopicPickerClient({
 
   async function handleSave() {
     setSaving(true);
+    setError(null);
     try {
       const enabledTopics = topics.filter((t) => t.enabled);
       try {
@@ -111,7 +157,7 @@ export function TopicPickerClient({
       }
 
       if (!isGuest) {
-        await fetch("/api/settings", {
+        const res = await fetch("/api/settings", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -125,10 +171,17 @@ export function TopicPickerClient({
             })),
           }),
         });
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          setError(data.error || "Einstellungen konnten nicht gespeichert werden.");
+          return;
+        }
       }
 
       router.push("/");
       router.refresh();
+    } catch {
+      setError("Verbindungsfehler beim Speichern.");
     } finally {
       setSaving(false);
     }
@@ -241,6 +294,7 @@ export function TopicPickerClient({
             <button
               key={opt.id}
               type="button"
+              aria-pressed={language === opt.id}
               onClick={() => setLanguage(opt.id)}
               className={cn(
                 "rounded px-2.5 py-1 font-medium",
@@ -254,6 +308,12 @@ export function TopicPickerClient({
           ))}
         </div>
       </section>
+
+      {error && (
+        <p role="alert" className="text-xs text-[var(--status-alert)]">
+          {error}
+        </p>
+      )}
 
       {/* Action Row */}
       <div className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-4 sm:flex-row sm:items-center sm:justify-between">

@@ -93,7 +93,16 @@ export function extractOgImage(html: string, pageUrl: string): string | null {
 }
 
 const FAILED_TTL_MS = 30 * 60_000;
+const MAX_FAILED_IMAGES = 300;
 const failed = new Map<number, number>();
+
+function markImageFailed(id: number) {
+  if (failed.size >= MAX_FAILED_IMAGES) {
+    const oldest = failed.keys().next().value;
+    if (oldest !== undefined) failed.delete(oldest);
+  }
+  failed.set(id, Date.now());
+}
 
 /** Looks up the article page's og:image once and stores it. Never throws. */
 export async function ensureArticleImage(
@@ -117,7 +126,7 @@ export async function ensureArticleImage(
     });
     const image = res.ok && res.text ? extractOgImage(res.text, canonicalUrl) : null;
     if (!image) {
-      failed.set(id, Date.now());
+      markImageFailed(id);
       return null;
     }
     await db
@@ -126,7 +135,7 @@ export async function ensureArticleImage(
       .where(and(eq(rawArticles.id, id), isNull(rawArticles.imageUrl)));
     return image;
   } catch {
-    failed.set(id, Date.now());
+    markImageFailed(id);
     return null;
   }
 }

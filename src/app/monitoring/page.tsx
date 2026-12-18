@@ -62,6 +62,7 @@ export default async function MonitoringPage() {
       isGuest={shell.isGuest}
       userName={shell.user?.name}
       activeMonitoringCount={shell.activeMonitoringCount}
+      unreadNotificationCount={shell.unreadNotificationCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}
     >

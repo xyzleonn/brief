@@ -1,6 +1,10 @@
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { monitoringTopics, userPreferences } from "@/db/schema";
+import {
+  monitoringTopics,
+  notifications,
+  userPreferences,
+} from "@/db/schema";
 import {
   getSessionUser,
   getVisitorFallbackUserId,
@@ -8,11 +12,15 @@ import {
 } from "@/lib/auth/session";
 import { getNextBriefingSchedule } from "@/lib/timezone";
 
+type UserPreference = typeof userPreferences.$inferSelect;
+
 export interface ShellContext {
   user: AuthUser | null;
   effectiveUserId: number;
   isGuest: boolean;
+  prefs: UserPreference | null;
   activeMonitoringCount: number;
+  unreadNotificationCount: number;
   nextBriefingLabel: string;
   nextBriefingCountdown: string;
 }
@@ -26,29 +34,45 @@ export async function getShellContext(): Promise<ShellContext> {
   const effectiveUserId = user?.id ?? (await getVisitorFallbackUserId());
   const isGuest = !user;
 
-  const [{ value: activeMonitoringCount }] = await db
-    .select({ value: count() })
-    .from(monitoringTopics)
-    .where(
-      isGuest
-        ? and(
-            eq(monitoringTopics.userId, effectiveUserId),
-            eq(monitoringTopics.status, "active"),
-            eq(monitoringTopics.isDefault, true),
-          )
-        : and(
-            eq(monitoringTopics.userId, effectiveUserId),
-            eq(monitoringTopics.status, "active"),
+  const [monitoringResult, prefsResult, unreadResult] = await Promise.all([
+    db
+      .select({ value: count() })
+      .from(monitoringTopics)
+      .where(
+        isGuest
+          ? and(
+              eq(monitoringTopics.userId, effectiveUserId),
+              eq(monitoringTopics.status, "active"),
+              eq(monitoringTopics.isDefault, true),
+            )
+          : and(
+              eq(monitoringTopics.userId, effectiveUserId),
+              eq(monitoringTopics.status, "active"),
+            ),
+      ),
+    isGuest
+      ? Promise.resolve<UserPreference[]>([])
+      : db
+          .select()
+          .from(userPreferences)
+          .where(eq(userPreferences.userId, effectiveUserId))
+          .limit(1),
+    isGuest
+      ? Promise.resolve([{ value: 0 }])
+      : db
+          .select({ value: count() })
+          .from(notifications)
+          .where(
+            and(
+              eq(notifications.userId, effectiveUserId),
+              isNull(notifications.readAt),
+            ),
           ),
-    );
+  ]);
 
-  const [prefs] = isGuest
-    ? [undefined]
-    : await db
-        .select()
-        .from(userPreferences)
-        .where(eq(userPreferences.userId, effectiveUserId))
-        .limit(1);
+  const activeMonitoringCount = Number(monitoringResult[0]?.value ?? 0);
+  const prefs = prefsResult[0] ?? null;
+  const unreadNotificationCount = Number(unreadResult[0]?.value ?? 0);
 
   const next = getNextBriefingSchedule(
     new Date(),
@@ -60,7 +84,9 @@ export async function getShellContext(): Promise<ShellContext> {
     user,
     effectiveUserId,
     isGuest,
+    prefs,
     activeMonitoringCount,
+    unreadNotificationCount,
     nextBriefingLabel: next.label,
     nextBriefingCountdown: next.countdownText,
   };

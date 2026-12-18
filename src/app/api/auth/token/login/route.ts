@@ -14,6 +14,7 @@ const TokenLoginSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  await ensureBootstrapOwner();
   const ip = getClientIp(request);
   const rl = await checkRateLimitPersistent(`token-login:${ip}`, 20, 60_000);
   if (!rl.allowed) {
@@ -23,7 +24,6 @@ export async function POST(request: Request) {
     );
   }
 
-  await ensureBootstrapOwner();
   const body = await request.json().catch(() => null);
   const parsed = TokenLoginSchema.safeParse(body);
   if (!parsed.success || !isValidSyncToken(parsed.data.token)) {

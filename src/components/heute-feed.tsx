@@ -2,14 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { matchesUserInterest } from "@/lib/pipeline/classify";
 import { cn } from "@/lib/utils";
 
 export interface BriefingArticleCard {
@@ -39,6 +42,12 @@ export interface LiveNewsCard {
   language: string;
   publishedAtLabel: string;
   publishedAtMs: number;
+  isUpcoming?: boolean;
+  relatedSources?: Array<{
+    id: number;
+    sourceName: string;
+    title: string;
+  }>;
 }
 
 export interface MonitoringStripItem {
@@ -55,6 +64,8 @@ interface HeuteFeedProps {
   greeting: string;
   morningTime: string;
   eveningTime: string;
+  briefingDateLabel?: string | null;
+  isFallbackDate?: boolean;
   liveItems: LiveNewsCard[];
   morningBriefing: {
     id: number;
@@ -79,6 +90,8 @@ export function HeuteFeed({
   greeting,
   morningTime,
   eveningTime,
+  briefingDateLabel = null,
+  isFallbackDate = false,
   liveItems,
   morningBriefing,
   eveningBriefing,
@@ -86,6 +99,9 @@ export function HeuteFeed({
   monitoringItems,
 }: HeuteFeedProps) {
   const router = useRouter();
+  const catScrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const [view, setView] = useState<"live" | "morning" | "evening">("live");
   const [selectedCategory, setSelectedCategory] = useState<string>("alle");
   const [visitorTopics, setVisitorTopics] = useState<
@@ -94,6 +110,22 @@ export function HeuteFeed({
   const [visitorLang, setVisitorLang] = useState<"all" | "de" | "en">("all");
   const [refreshing, setRefreshing] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = catScrollRef.current;
+    if (!el) return;
+    const updateScrollState = () => {
+      setCanScrollLeft(el.scrollLeft > 4);
+      setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    };
+    updateScrollState();
+    el.addEventListener("scroll", updateScrollState, { passive: true });
+    window.addEventListener("resize", updateScrollState);
+    return () => {
+      el.removeEventListener("scroll", updateScrollState);
+      window.removeEventListener("resize", updateScrollState);
+    };
+  }, [categories]);
 
   useEffect(() => {
     if (!isGuest) return;
@@ -126,29 +158,54 @@ export function HeuteFeed({
     return articles.filter((a) => a.categorySlug === selectedCategory);
   }, [articles, selectedCategory]);
 
+  const visibleCategories = useMemo(() => {
+    if (isGuest && visitorTopics.length > 0) {
+      return visitorTopics;
+    }
+    return categories;
+  }, [isGuest, visitorTopics, categories]);
+
   const filteredLiveItems = useMemo(() => {
     const activeLang = isGuest ? visitorLang : preferredLanguage;
+    const selectedTopic =
+      selectedCategory !== "alle"
+        ? visibleCategories.find((c) => c.slug === selectedCategory) ?? {
+            slug: selectedCategory,
+            name: selectedCategory,
+          }
+        : null;
+
     return liveItems.filter((item) => {
-      if (selectedCategory !== "alle" && item.categorySlug !== selectedCategory) {
-        return false;
-      }
       if (activeLang !== "all" && item.language !== activeLang) {
         return false;
       }
-      if (isGuest && visitorTopics.length > 0) {
-        const slugMatch = visitorTopics.some(
-          (t) => t.slug === item.categorySlug,
-        );
-        const keywordMatch = visitorTopics.some((t) =>
-          `${item.title} ${item.summary}`
-            .toLowerCase()
-            .includes(t.name.toLowerCase()),
-        );
-        if (!slugMatch && !keywordMatch) return false;
+      if (
+        selectedTopic &&
+        !matchesUserInterest(item, selectedTopic)
+      ) {
+        return false;
+      }
+      if (selectedCategory === "alle") {
+        const activeTopics = isGuest ? visitorTopics : categories;
+        if (activeTopics.length > 0 && isGuest) {
+          const matched = activeTopics.some((t) =>
+            matchesUserInterest(item, t),
+          );
+          if (!matched) return false;
+        }
       }
       return true;
     });
-  }, [liveItems, selectedCategory, isGuest, visitorLang, preferredLanguage, visitorTopics]);
+  }, [
+    liveItems,
+    selectedCategory,
+    visibleCategories,
+    categories,
+    isGuest,
+    visitorLang,
+    preferredLanguage,
+    visitorTopics,
+  ]);
 
   const readCount = articles.filter((a) => a.isRead).length;
   const totalCount = articles.length;
@@ -329,6 +386,15 @@ export function HeuteFeed({
           </div>
         )}
 
+        {/* Fallback Date Notice (e.g. after midnight before morning briefing) */}
+        {view !== "live" && isFallbackDate && briefingDateLabel && activeBriefing && (
+          <p className="text-xs text-[var(--text-muted)] tabular-nums">
+            Aktuellste verfügbare Ausgabe vom {briefingDateLabel} · Das heutige{" "}
+            {view === "morning" ? "Morgen" : "Abend"}-Briefing erscheint planmäßig um{" "}
+            {view === "morning" ? morningTime : eveningTime} Uhr.
+          </p>
+        )}
+
         {/* Demo / Preview Banner for Briefings */}
         {view !== "live" && activeBriefing?.isDemo && (
           <div className="flex items-start gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-3 text-xs text-[var(--text-secondary)]">
@@ -345,9 +411,27 @@ export function HeuteFeed({
         )}
       </header>
 
-      {/* Horizontal Category Filter Strip with subtle right-edge fade */}
+      {/* Horizontal Category Filter Strip with scroll controls and edge fade */}
       <div className="relative border-b border-[var(--border-hairline)]">
-        <div className="no-scrollbar flex items-center gap-5 overflow-x-auto pb-2.5 pr-8">
+        {canScrollLeft && (
+          <button
+            type="button"
+            aria-label="Kategorien nach links scrollen"
+            onClick={() =>
+              catScrollRef.current?.scrollBy({ left: -220, behavior: "smooth" })
+            }
+            className="absolute left-0 top-0 z-10 hidden h-7 w-7 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-page)]/95 text-[var(--text-secondary)] shadow-xs hover:text-[var(--text-primary)] md:inline-flex"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+        )}
+        <div
+          ref={catScrollRef}
+          className={cn(
+            "no-scrollbar flex items-center gap-5 overflow-x-auto pb-2.5 pr-10",
+            canScrollLeft && "md:pl-9",
+          )}
+        >
         <button
           type="button"
           onClick={() => setSelectedCategory("alle")}
@@ -360,7 +444,7 @@ export function HeuteFeed({
         >
           Alle Themen
         </button>
-        {categories.map((cat) => (
+        {visibleCategories.map((cat) => (
           <button
             key={cat.slug}
             type="button"
@@ -376,10 +460,24 @@ export function HeuteFeed({
           </button>
         ))}
         </div>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[var(--bg-page)] to-transparent"
-        />
+        {canScrollRight && (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-[var(--bg-page)] via-[var(--bg-page)]/80 to-transparent"
+            />
+            <button
+              type="button"
+              aria-label="Weitere Kategorien anzeigen"
+              onClick={() =>
+                catScrollRef.current?.scrollBy({ left: 220, behavior: "smooth" })
+              }
+              className="absolute right-0 top-0 z-10 hidden h-7 w-7 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-page)]/95 text-[var(--text-secondary)] shadow-xs hover:text-[var(--text-primary)] md:inline-flex"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </>
+        )}
       </div>
 
       {/* VIEW 1: 24/7 LIVE STREAM */}
@@ -409,9 +507,22 @@ export function HeuteFeed({
                       {item.categoryName}
                     </span>
                     <span className="tabular-nums">{item.publishedAtLabel}</span>
+                    {item.isUpcoming && (
+                      <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-update)]">
+                        Termin
+                      </span>
+                    )}
                     <span className="font-medium text-[var(--text-primary)]">
                       Quelle: {item.sourceName}
                     </span>
+                    {item.relatedSources && item.relatedSources.length > 0 && (
+                      <span className="tabular-nums rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                        + {item.relatedSources.length}{" "}
+                        {item.relatedSources.length === 1
+                          ? "weitere Quelle"
+                          : "weitere Quellen"}
+                      </span>
+                    )}
                   </div>
 
                   <Link

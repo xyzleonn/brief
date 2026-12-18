@@ -5,6 +5,7 @@ import { checkRateLimitPersistent } from "@/lib/security/rate-limit";
 import { getClientIp } from "@/lib/security/client-ip";
 
 export async function POST(request: Request) {
+  await ensureBootstrapOwner();
   const ip = getClientIp(request);
   const rl = await checkRateLimitPersistent(`live-refresh:${ip}`, 5, 60_000);
   if (!rl.allowed) {
@@ -22,7 +23,6 @@ export async function POST(request: Request) {
     );
   }
 
-  await ensureBootstrapOwner();
   const stats = await ingestRssSources(8);
   return NextResponse.json({ ok: true, ...stats });
 }

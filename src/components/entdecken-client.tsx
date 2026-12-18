@@ -93,7 +93,7 @@ export function EntdeckenClient({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Themen, Quellen oder Stichworte durchsuchen …"
+            placeholder="Themen, Quellen, Stichworte …"
             aria-label="Artikel durchsuchen"
             className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2.5 pl-9 pr-14 text-sm outline-none transition-colors focus:border-[var(--text-primary)]"
           />

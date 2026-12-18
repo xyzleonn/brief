@@ -8,107 +8,26 @@ import { db } from "@/db";
 import {
   aiUsageLogs,
   type AiConfig,
-  type AiTaskRoute,
-  type EncryptedUserApiKeys,
 } from "@/db/schema";
-import { decryptSecret } from "@/lib/security/encryption";
 import { assertSafeExternalUrl } from "@/lib/security/ssrf";
 import { getBerlinMidnightUtc } from "@/lib/timezone";
+import {
+  decryptUserApiKeys,
+  getProviderAvailability,
+  type AiTaskType,
+  type ProviderId,
+  type ProviderStatus,
+  type UserApiKeys,
+} from "./provider-meta";
 
-export interface UserApiKeys {
-  gemini?: string;
-  openai?: string;
-  nvidia?: string;
-  openaiCompatibleKey?: string;
-  openaiCompatibleBaseUrl?: string;
-  ollamaBaseUrl?: string;
-}
-
-export function decryptUserApiKeys(
-  encrypted?: EncryptedUserApiKeys | null,
-): UserApiKeys {
-  if (!encrypted) return {};
-  return {
-    gemini: encrypted.gemini ? (decryptSecret(encrypted.gemini) ?? undefined) : undefined,
-    openai: encrypted.openai ? (decryptSecret(encrypted.openai) ?? undefined) : undefined,
-    nvidia: encrypted.nvidia ? (decryptSecret(encrypted.nvidia) ?? undefined) : undefined,
-    openaiCompatibleKey: encrypted.openaiCompatibleKey
-      ? (decryptSecret(encrypted.openaiCompatibleKey) ?? undefined)
-      : undefined,
-    openaiCompatibleBaseUrl: encrypted.openaiCompatibleBaseUrl || undefined,
-    ollamaBaseUrl: encrypted.ollamaBaseUrl || undefined,
-  };
-}
-
-export type ProviderId = AiTaskRoute["provider"];
-export type AiTaskType = "research" | "classification" | "summarization" | "verification";
-
-export interface ProviderStatus {
-  id: ProviderId;
-  label: string;
-  configured: boolean;
-  note: string;
-}
-
-export function getProviderAvailability(userKeys?: UserApiKeys): ProviderStatus[] {
-  const hasGemini = Boolean(userKeys?.gemini || process.env.GOOGLE_GENERATIVE_AI_API_KEY);
-  const hasOpenai = Boolean(userKeys?.openai || process.env.OPENAI_API_KEY);
-  const hasNvidia = Boolean(userKeys?.nvidia || process.env.NVIDIA_NIM_API_KEY);
-  const compatUrl = userKeys?.openaiCompatibleBaseUrl || process.env.OPENAI_COMPAT_BASE_URL;
-  const hasCompat = Boolean(
-    compatUrl && (userKeys?.openaiCompatibleKey || process.env.OPENAI_COMPAT_API_KEY),
-  );
-  const ollamaUrl = userKeys?.ollamaBaseUrl || process.env.OLLAMA_BASE_URL;
-
-  return [
-    {
-      id: "gemini",
-      label: "Google Gemini API",
-      configured: hasGemini,
-      note: userKeys?.gemini
-        ? "Persönlicher BYOK-Schlüssel aktiv"
-        : hasGemini
-          ? "Server-Schlüssel konfiguriert"
-          : "Optional: Eigener API-Schlüssel (Gemini Free Tier)",
-    },
-    {
-      id: "openai",
-      label: "OpenAI API",
-      configured: hasOpenai,
-      note: userKeys?.openai
-        ? "Persönlicher BYOK-Schlüssel aktiv"
-        : hasOpenai
-          ? "Server-Schlüssel konfiguriert"
-          : "Optional: Eigener API-Schlüssel",
-    },
-    {
-      id: "nvidia",
-      label: "NVIDIA NIM API",
-      configured: hasNvidia,
-      note: userKeys?.nvidia
-        ? "Persönlicher BYOK-Schlüssel aktiv"
-        : hasNvidia
-          ? "Server-Schlüssel konfiguriert"
-          : "Optional: Eigener NIM-Schlüssel",
-    },
-    {
-      id: "openai-compatible",
-      label: "OpenRouter / Groq / Kompatibel",
-      configured: hasCompat,
-      note: hasCompat
-        ? `Endpunkt: ${compatUrl}`
-        : "Optional: OpenRouter, Groq oder kompatible URL",
-    },
-    {
-      id: "ollama",
-      label: "Lokales Ollama",
-      configured: Boolean(ollamaUrl),
-      note: ollamaUrl
-        ? `Lokal: ${ollamaUrl}`
-        : "Optional: http://localhost:11434/v1",
-    },
-  ];
-}
+export {
+  decryptUserApiKeys,
+  getProviderAvailability,
+  type AiTaskType,
+  type ProviderId,
+  type ProviderStatus,
+  type UserApiKeys,
+};
 
 export function isProviderConfigured(
   provider: ProviderId,
@@ -283,14 +202,6 @@ export async function runStructuredAiTask<T>(opts: {
   model: string;
 } | null> {
   const allowServerKeys = opts.allowServerKeys ?? true;
-  const budget = await checkDailyBudget(
-    opts.userId,
-    opts.dailyTokenLimit ?? 250000,
-    opts.dailySpendLimitUsd ?? 2.5,
-  );
-  if (!budget.allowed) {
-    return null;
-  }
 
   const route = opts.aiConfig[opts.task];
   const candidates: Array<{ provider: ProviderId; model: string }> = [];
@@ -326,7 +237,17 @@ export async function runStructuredAiTask<T>(opts: {
     }
   }
 
+  // Short-circuit BEFORE querying ai_usage_logs so Zero-AI mode saves a DB roundtrip per call.
   if (candidates.length === 0) {
+    return null;
+  }
+
+  const budget = await checkDailyBudget(
+    opts.userId,
+    opts.dailyTokenLimit ?? 250000,
+    opts.dailySpendLimitUsd ?? 2.5,
+  );
+  if (!budget.allowed) {
     return null;
   }
 

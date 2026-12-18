@@ -18,6 +18,9 @@ export interface ExtractiveResult {
 
 function cleanExtractiveNoise(text: string): string {
   return text
+    .replace(/\(Dokument,\s*öffnet ein neues Fenster\)/gi, "")
+    .replace(/\[\s*mehr\s*\]/gi, "")
+    .replace(/\s+mehr\s+(?=[A-ZÄÖÜ])/g, " ")
     .replace(/\bvorlesen\b\s*/gi, "")
     .replace(/\bDruckansicht\b\s*/gi, "")
     .replace(/\d+\s+Kommentare?\s+lesen\s*/gi, "")
@@ -25,6 +28,7 @@ function cleanExtractiveNoise(text: string): string {
     .replace(/\bLesezeit:\s*\d+\s*Min\.?\s*/gi, "")
     .replace(/\bInhaltsverzeichnis\b\s*/gi, "")
     .replace(/\bheise\+\s*\|\s*/gi, "")
+    .replace(/^\(g\+\)\s*/gi, "")
     .replace(/\s*\([^)]{1,45},\s*[^)]{1,45}\)\s*$/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -32,6 +36,9 @@ function cleanExtractiveNoise(text: string): string {
 
 const GERMAN_ABBREV_RE =
   /\b(?:z\.\s?B|u\.\s?a|d\.\s?h|bzw|Dr|Prof|Mio|Mrd|Nr|Art|Abs|St|ca|vgl|ggf|inkl|usw|etc|Jan|Feb|Apr|Aug|Sept|Okt|Nov|Dez|Mrz|Str|Tel|Abb|Bd|Hrsg|u\.a|z\.B)\.$/i;
+
+const CAPTION_NOISE_RE =
+  /\b(?:steht neben|blickt in die Kamera|im Gespräch mit|Archivbild|Symbolbild|Foto:|Bildrechte:|Quelle:\s*dpa)\b/i;
 
 function splitGermanSentences(text: string): string[] {
   const cleaned = cleanExtractiveNoise(text);
@@ -58,29 +65,41 @@ function splitGermanSentences(text: string): string[] {
       s.length >= 35 &&
       s.length <= 360 &&
       !s.endsWith("?") &&
+      !CAPTION_NOISE_RE.test(s) &&
       !/^(Anzeige|Werbung|Mehr zum Thema|Lesen Sie auch)\b/i.test(s),
   );
 }
 
-/**
- * Deterministic TF-IDF / centrality sentence ranker for Zero-AI mode.
- * Extracts the most informative sentences without any LLM call or hallucination.
- */
-export function extractTopSentences(
-  texts: string[],
+interface AttributedSentence {
+  sentence: string;
+  publisher: string;
+}
+
+function extractTopAttributedSentences(
+  inputs: Array<{ text: string; publisher: string }>,
   title: string,
   maxSentences = 5,
-): string[] {
+): AttributedSentence[] {
   const titleTokens = tokenizeText(title);
-  const candidates: Array<{ sentence: string; tokens: Set<string>; idx: number }> = [];
+  const candidates: Array<{
+    sentence: string;
+    publisher: string;
+    tokens: Set<string>;
+    idx: number;
+  }> = [];
   const docFreq = new Map<string, number>();
 
   let globalIdx = 0;
-  for (const text of texts) {
-    for (const sentence of splitGermanSentences(text)) {
+  for (const input of inputs) {
+    for (const sentence of splitGermanSentences(input.text)) {
       const tokens = tokenizeText(sentence);
       if (tokens.size < 4) continue;
-      candidates.push({ sentence, tokens, idx: globalIdx++ });
+      candidates.push({
+        sentence,
+        publisher: input.publisher,
+        tokens,
+        idx: globalIdx++,
+      });
       for (const t of tokens) {
         docFreq.set(t, (docFreq.get(t) ?? 0) + 1);
       }
@@ -121,7 +140,23 @@ export function extractTopSentences(
 
   return picked
     .sort((a, b) => a.idx - b.idx)
-    .map((p) => p.sentence);
+    .map((p) => ({ sentence: p.sentence, publisher: p.publisher }));
+}
+
+/**
+ * Deterministic TF-IDF / centrality sentence ranker for Zero-AI mode.
+ * Extracts the most informative sentences without any LLM call or hallucination.
+ */
+export function extractTopSentences(
+  texts: string[],
+  title: string,
+  maxSentences = 5,
+): string[] {
+  return extractTopAttributedSentences(
+    texts.map((text) => ({ text, publisher: "" })),
+    title,
+    maxSentences,
+  ).map((p) => p.sentence);
 }
 
 export function buildExtractiveArticle(
@@ -129,31 +164,45 @@ export function buildExtractiveArticle(
   categoryName: string,
 ): ExtractiveResult {
   const lead = sources[0];
-  const texts = sources.map((s) => s.content).filter(Boolean);
-  const topSentences = extractTopSentences(texts, lead.title, 6);
+  const uniquePublishers = Array.from(
+    new Set(sources.map((s) => s.publisher).filter(Boolean)),
+  );
+  const attributed = extractTopAttributedSentences(
+    sources
+      .filter((s) => Boolean(s.content))
+      .map((s) => ({ text: s.content, publisher: s.publisher })),
+    lead.title,
+    6,
+  );
 
+  const fallbackLeadText = cleanExtractiveNoise(lead.content || "");
   const summary =
-    topSentences.slice(0, 2).join(" ") ||
-    `${lead.publisher} berichtet aktuell über: ${lead.title}.`;
+    attributed
+      .slice(0, 2)
+      .map((a) => a.sentence)
+      .join(" ") ||
+    (fallbackLeadText.length >= 25
+      ? fallbackLeadText.slice(0, 320)
+      : `${lead.publisher} berichtet aktuell über: ${lead.title}.`);
 
-  const backgroundSentences = topSentences.slice(2, 5);
-  const background =
-    backgroundSentences.length > 0
-      ? backgroundSentences.join(" ")
-      : `Diese Meldung basiert auf der aktuellen Berichterstattung von ${sources.map((s) => s.publisher).join(", ")} im Themenfeld ${categoryName}.`;
+  const backgroundSentences = attributed.slice(2, 5).map((a) => a.sentence);
+  const background = backgroundSentences.join(" ");
 
   const whyItMatters =
-    sources.length > 1
-      ? `Mehrere unabhängige Quellen (${sources.map((s) => s.publisher).join(", ")}) berichten zeitgleich über dieses Thema im Bereich „${categoryName}“.`
+    uniquePublishers.length > 1
+      ? `Mehrere unabhängige Quellen (${uniquePublishers.join(", ")}) berichten zeitgleich über dieses Thema im Bereich „${categoryName}“.`
       : `Relevante aktuelle Meldung im Themenfeld „${categoryName}“, ausgewählt nach Quellenrelevanz und Aktualität.`;
 
+  // Prefer distinct factual sentences (avoid verbatim repetition of the first summary sentence when extra sentences exist)
+  const factCandidates =
+    attributed.length > 2 ? attributed.slice(1, 4) : attributed.slice(0, 3);
   const confirmedFacts =
-    topSentences.length > 0
-      ? topSentences.slice(0, 3).map((s) => `${lead.publisher}: ${s}`)
+    factCandidates.length > 0
+      ? factCandidates.map((a) => `${a.publisher}: ${a.sentence}`)
       : sources.map((s) => `${s.publisher} meldet: „${s.title}“`);
 
   const remainingUncertainties =
-    sources.length > 1
+    uniquePublishers.length > 1
       ? [
           "Weiterführende Details und offizielle Stellungnahmen finden sich in den verlinkten Originalquellen.",
         ]

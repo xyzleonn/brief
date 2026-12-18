@@ -219,3 +219,141 @@ describe("scheduler", () => {
     expect(a.length + b.length).toBe(1);
   });
 });
+
+describe("live bookmarks, notifications inbox & guest migration", () => {
+  it("toggles server-side live bookmarks and migrates guest preferences + bookmarks on token creation", async () => {
+    const { db } = await import("../src/db");
+    const { bookmarks, rawArticles, sources, userPreferences } = await import(
+      "../src/db/schema"
+    );
+    const { eq } = await import("drizzle-orm");
+
+    const [src] = await db
+      .select({ id: sources.id })
+      .from(sources)
+      .limit(1);
+    const [raw] = await db
+      .insert(rawArticles)
+      .values({
+        sourceId: src.id,
+        canonicalUrl: `https://example.com/live-bm-${Date.now()}`,
+        urlHash: `urlhash-bm-${Date.now()}`,
+        title: "Live-Meldung für Lesezeichen-Test",
+        summarySnippet: "Kurzer Auszug für Lesezeichen.",
+        contentHash: `hash-bm-${Date.now()}`,
+      })
+      .returning({ id: rawArticles.id });
+
+    // Create token with migrated language & local live bookmark
+    const { POST: createToken } = await import(
+      "../src/app/api/auth/token/route"
+    );
+    const createRes = await createToken(
+      call(
+        "/api/auth/token",
+        "POST",
+        {
+          name: "Migrator",
+          preferredLanguage: "de",
+          localBookmarkRawIds: [raw.id],
+        },
+        { "cf-connecting-ip": "10.0.0.41" },
+      ),
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as { user: { id: number } };
+
+    const [prefs] = await db
+      .select({ preferredLanguage: userPreferences.preferredLanguage })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, created.user.id))
+      .limit(1);
+    expect(prefs?.preferredLanguage).toBe("de");
+
+    const migratedBm = await db
+      .select()
+      .from(bookmarks)
+      .where(eq(bookmarks.userId, created.user.id));
+    expect(migratedBm.some((b) => b.rawArticleId === raw.id)).toBe(true);
+
+    // Toggle off & back on via API
+    const { POST: toggleBm } = await import(
+      "../src/app/api/articles/[id]/bookmark/route"
+    );
+    const offRes = await toggleBm(
+      call(`/api/articles/${raw.id}/bookmark`, "POST", { kind: "live" }),
+      { params: Promise.resolve({ id: String(raw.id) }) },
+    );
+    expect(offRes.status).toBe(200);
+    expect((await offRes.json()) as { bookmarked: boolean }).toMatchObject({
+      bookmarked: false,
+      kind: "live",
+    });
+
+    const onRes = await toggleBm(
+      call(`/api/articles/${raw.id}/bookmark`, "POST", { kind: "live" }),
+      { params: Promise.resolve({ id: String(raw.id) }) },
+    );
+    expect(onRes.status).toBe(200);
+    expect((await onRes.json()) as { bookmarked: boolean }).toMatchObject({
+      bookmarked: true,
+      kind: "live",
+    });
+  });
+
+  it("lists and marks in-app notifications as read only for the authenticated user", async () => {
+    const { GET, PATCH } = await import("../src/app/api/notifications/route");
+    expect((await GET(call("/api/notifications", "GET"))).status).toBe(401);
+
+    const { user } = await newTokenUser("10.0.0.42");
+    const { db } = await import("../src/db");
+    const { notifications } = await import("../src/db/schema");
+    const [n1, n2] = await db
+      .insert(notifications)
+      .values([
+        {
+          userId: user.id,
+          title: "Morgen-Briefing bereit",
+          body: "5 Meldungen verfügbar",
+          linkUrl: "/",
+          type: "briefing",
+        },
+        {
+          userId: user.id,
+          title: "Monitoring-Update",
+          body: "Neue Entwicklung erkannt",
+          linkUrl: "/monitoring",
+          type: "monitoring",
+        },
+      ])
+      .returning({ id: notifications.id });
+
+    const listRes = await GET(call("/api/notifications", "GET"));
+    expect(listRes.status).toBe(200);
+    const listData = (await listRes.json()) as {
+      unreadCount: number;
+      items: Array<{ id: number; isRead: boolean }>;
+    };
+    expect(listData.unreadCount).toBe(2);
+    expect(listData.items).toHaveLength(2);
+
+    const markOne = await PATCH(
+      call("/api/notifications", "PATCH", { id: n1.id }),
+    );
+    expect(markOne.status).toBe(200);
+    expect((await markOne.json()) as { unreadCount: number }).toMatchObject({
+      ok: true,
+      unreadCount: 1,
+    });
+
+    const markAll = await PATCH(
+      call("/api/notifications", "PATCH", { all: true }),
+    );
+    expect(markAll.status).toBe(200);
+    expect((await markAll.json()) as { unreadCount: number }).toMatchObject({
+      ok: true,
+      unreadCount: 0,
+    });
+    expect(n2.id).toBeGreaterThan(0);
+  });
+});

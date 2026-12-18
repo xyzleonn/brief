@@ -1,7 +1,6 @@
-import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
+import type { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { drizzle as drizzleNeonHttp } from "drizzle-orm/neon-http";
 import { neon } from "@neondatabase/serverless";
-import postgres from "postgres";
 import * as schema from "./schema";
 
 type DbInstance = ReturnType<typeof drizzlePostgres<typeof schema>>;
@@ -20,13 +19,23 @@ function isCloudflareWorkers(): boolean {
   );
 }
 
-function createRemoteDb(databaseUrl: string): DbInstance {
+function normalizeDatabaseUrl(databaseUrl: string): string {
   const url = new URL(databaseUrl);
   url.searchParams.delete("channel_binding");
   if (!url.searchParams.has("sslmode")) {
     url.searchParams.set("sslmode", "require");
   }
-  const cleanUrl = url.toString();
+  return url.toString();
+}
+
+function createNeonDb(databaseUrl: string): DbInstance {
+  const cleanUrl = normalizeDatabaseUrl(databaseUrl);
+  const sqlClient = neon(cleanUrl);
+  return drizzleNeonHttp(sqlClient, { schema }) as unknown as DbInstance;
+}
+
+async function createRemoteDb(databaseUrl: string): Promise<DbInstance> {
+  const cleanUrl = normalizeDatabaseUrl(databaseUrl);
 
   // In Cloudflare Workers or with Neon URLs, use stateless HTTP driver
   // to avoid cross-request TCP socket I/O errors in workerd isolates.
@@ -35,6 +44,17 @@ function createRemoteDb(databaseUrl: string): DbInstance {
     return drizzleNeonHttp(sqlClient, { schema }) as unknown as DbInstance;
   }
 
+  // Dynamic runtime module names keep Node-only postgres.js out of the Worker bundle.
+  const pgMod = "postgres";
+  const drizzlePgMod = "drizzle-orm/postgres-js";
+  const [{ default: postgres }, { drizzle }] = (await Promise.all([
+    import(/* @vite-ignore */ pgMod),
+    import(/* @vite-ignore */ drizzlePgMod),
+  ])) as [
+    { default: (url: string, opts: Record<string, unknown>) => unknown },
+    { drizzle: (client: unknown, opts: { schema: typeof schema }) => DbInstance },
+  ];
+
   const client = postgres(cleanUrl, {
     max: 10,
     idle_timeout: 20,
@@ -42,17 +62,28 @@ function createRemoteDb(databaseUrl: string): DbInstance {
     prepare: false,
     ssl: "require",
   });
-  return drizzlePostgres(client, { schema });
+  return drizzle(client, { schema });
 }
 
 async function createLocalPgliteDb(): Promise<DbInstance> {
+  // Dynamic runtime module names prevent Vite/Rolldown from bundling ~400 KB of
+  // PGlite into the Cloudflare Worker build where DATABASE_URL is always used.
+  const pathMod = "node:path";
+  const fsMod = "node:fs";
+  const pgliteMod = "@electric-sql/pglite";
+  const drizzlePgliteMod = "drizzle-orm/pglite";
   const [{ default: path }, { default: fs }, { PGlite }, { drizzle }] =
-    await Promise.all([
-      import("node:path"),
-      import("node:fs"),
-      import("@electric-sql/pglite"),
-      import("drizzle-orm/pglite"),
-    ]);
+    (await Promise.all([
+      import(/* @vite-ignore */ pathMod),
+      import(/* @vite-ignore */ fsMod),
+      import(/* @vite-ignore */ pgliteMod),
+      import(/* @vite-ignore */ drizzlePgliteMod),
+    ])) as [
+      { default: typeof import("node:path") },
+      { default: typeof import("node:fs") },
+      { PGlite: new (dir?: string) => { exec: (sql: string) => Promise<unknown> } },
+      { drizzle: (client: unknown, opts: { schema: typeof schema }) => DbInstance },
+    ];
   // PGLITE_DIR=memory:// gives an isolated in-memory database (used by the test suite).
   const configured = process.env.PGLITE_DIR;
   const inMemory = configured === "memory://";
@@ -91,8 +122,12 @@ async function resolveDatabaseUrl(): Promise<string | undefined> {
 function getDbSync(): DbInstance {
   if (globalForDb.__briefDb) return globalForDb.__briefDb;
   const databaseUrl = getDatabaseUrlSync();
-  if (databaseUrl && !databaseUrl.startsWith("pglite://")) {
-    const instance = createRemoteDb(databaseUrl);
+  if (
+    databaseUrl &&
+    !databaseUrl.startsWith("pglite://") &&
+    (isCloudflareWorkers() || databaseUrl.includes("neon.tech"))
+  ) {
+    const instance = createNeonDb(databaseUrl);
     globalForDb.__briefDb = instance;
     return instance;
   }
@@ -412,6 +447,10 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   count INTEGER NOT NULL DEFAULT 0,
   reset_at TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE bookmarks ALTER COLUMN article_id DROP NOT NULL;
+ALTER TABLE bookmarks ADD COLUMN IF NOT EXISTS raw_article_id INTEGER REFERENCES raw_articles(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX IF NOT EXISTS bookmarks_user_raw_article_idx ON bookmarks(user_id, raw_article_id);
+CREATE INDEX IF NOT EXISTS raw_articles_content_hash_idx ON raw_articles(content_hash);
 CREATE INDEX IF NOT EXISTS rate_limits_reset_idx ON rate_limits(reset_at);
 CREATE INDEX IF NOT EXISTS raw_articles_fetched_idx ON raw_articles(fetched_at);
 CREATE INDEX IF NOT EXISTS generated_articles_user_published_idx ON generated_articles(user_id, published_at);
@@ -448,14 +487,14 @@ export async function ensureDatabaseSchema(): Promise<void> {
       return;
     }
 
-    const instance = createRemoteDb(databaseUrl);
+    const instance = await createRemoteDb(databaseUrl);
     globalForDb.__briefDb = instance;
 
     // Fast path: skip the DDL bootstrap only when the newest schema additions exist.
     // A missing column or table makes this probe fail and triggers the idempotent bootstrap.
     try {
       await instance.execute(
-        "SELECT (SELECT last_seen_at FROM users LIMIT 1) AS a, (SELECT etag FROM sources LIMIT 1) AS b, (SELECT count(*) FROM rate_limits) AS c",
+        "SELECT (SELECT last_seen_at FROM users LIMIT 1) AS a, (SELECT etag FROM sources LIMIT 1) AS b, (SELECT 1 FROM rate_limits LIMIT 1) AS c, (SELECT raw_article_id FROM bookmarks LIMIT 1) AS d",
       );
       globalForDb.__briefSchemaReady = true;
       return;
@@ -473,11 +512,18 @@ export async function ensureDatabaseSchema(): Promise<void> {
       const statements = BOOTSTRAP_SQL.split(";")
         .map((s) => s.trim())
         .filter(Boolean);
-      for (const stmt of statements) {
-        await sqlClient.query(stmt);
+      // Batch DDL statements in chunks of 10 via Neon HTTP transaction so a fresh
+      // bootstrap uses ~5 subrequests instead of ~55 (staying under Workers' 50 cap).
+      for (let i = 0; i < statements.length; i += 10) {
+        const chunk = statements.slice(i, i + 10);
+        await sqlClient.transaction(chunk.map((stmt) => sqlClient.query(stmt)));
       }
     } else {
-      const client = (instance as unknown as { $client?: postgres.Sql }).$client;
+      const client = (
+        instance as unknown as {
+          $client?: { unsafe: (sql: string) => Promise<unknown> };
+        }
+      ).$client;
       if (client) {
         await client.unsafe(BOOTSTRAP_SQL);
       }

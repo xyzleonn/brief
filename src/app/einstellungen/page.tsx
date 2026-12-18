@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   DEFAULT_AI_CONFIG,
@@ -6,7 +6,6 @@ import {
   interests,
   researchRuns,
   sources,
-  userPreferences,
 } from "@/db/schema";
 import { DEFAULT_CATEGORIES } from "@/db/seed";
 import { AppShell } from "@/components/app-shell";
@@ -14,7 +13,7 @@ import { EinstellungenClient } from "@/components/einstellungen-client";
 import {
   decryptUserApiKeys,
   getProviderAvailability,
-} from "@/lib/ai/providers";
+} from "@/lib/ai/provider-meta";
 import { requireShellContext } from "@/lib/queries/shell";
 import { formatGermanShortDateTime, getBerlinMidnightUtc } from "@/lib/timezone";
 
@@ -32,6 +31,7 @@ export default async function EinstellungenPage() {
         isGuest={true}
         userName={undefined}
         activeMonitoringCount={shell.activeMonitoringCount}
+        unreadNotificationCount={0}
         nextBriefingLabel={shell.nextBriefingLabel}
         nextBriefingCountdown={shell.nextBriefingCountdown}
       >
@@ -45,13 +45,14 @@ export default async function EinstellungenPage() {
             sortOrder: c.sortOrder,
             enabled: true,
           }))}
+          initialPreferredLanguage="all"
           initialMorningTime="08:00"
           initialEveningTime="20:00"
           initialDepth="balanced"
           initialTokenLimit={250000}
           initialSpendLimit={2.5}
           initialAiConfig={DEFAULT_AI_CONFIG}
-          providers={getProviderAvailability({})}
+          providers={getProviderAvailability({}, false)}
           sources={[]}
           runs={[]}
           usageSummary={{
@@ -67,56 +68,42 @@ export default async function EinstellungenPage() {
   }
 
   const userId = shell.user.id;
+  const prefs = shell.prefs;
   const startOfDay = getBerlinMidnightUtc();
 
-  const [[prefs], userInterests, [todayUsage], [totals], sourceRows, runRows] =
-    await Promise.all([
-      db
-        .select()
-        .from(userPreferences)
-        .where(eq(userPreferences.userId, userId))
-        .limit(1),
-      db
-        .select()
-        .from(interests)
-        .where(eq(interests.userId, userId))
-        .orderBy(asc(interests.sortOrder)),
-      db
-        .select({
-          tokensToday: sql<number>`COALESCE(SUM(${aiUsageLogs.totalTokens}), 0)::int`,
-          spendTodayUsd: sql<number>`COALESCE(SUM(${aiUsageLogs.estimatedCostUsd}), 0)::real`,
-        })
-        .from(aiUsageLogs)
-        .where(
-          and(
-            eq(aiUsageLogs.userId, userId),
-            gte(aiUsageLogs.createdAt, startOfDay),
-          ),
-        ),
-      db
-        .select({
-          totalRequests: sql<number>`COUNT(*)::int`,
-          failedRequests: sql<number>`COUNT(*) FILTER (WHERE ${aiUsageLogs.success} = false)::int`,
-        })
-        .from(aiUsageLogs)
-        .where(eq(aiUsageLogs.userId, userId)),
-      isOwner
-        ? db.select().from(sources).orderBy(asc(sources.name))
-        : Promise.resolve([]),
-      isOwner
-        ? db
-            .select()
-            .from(researchRuns)
-            .orderBy(desc(researchRuns.startedAt))
-            .limit(12)
-        : Promise.resolve([]),
-    ]);
+  const [userInterests, [usageRow], sourceRows, runRows] = await Promise.all([
+    db
+      .select()
+      .from(interests)
+      .where(eq(interests.userId, userId))
+      .orderBy(asc(interests.sortOrder)),
+    db
+      .select({
+        tokensToday: sql<number>`COALESCE(SUM(${aiUsageLogs.totalTokens}) FILTER (WHERE ${aiUsageLogs.createdAt} >= ${startOfDay}), 0)::int`,
+        spendTodayUsd: sql<number>`COALESCE(SUM(${aiUsageLogs.estimatedCostUsd}) FILTER (WHERE ${aiUsageLogs.createdAt} >= ${startOfDay}), 0)::real`,
+        totalRequests: sql<number>`COUNT(*)::int`,
+        failedRequests: sql<number>`COUNT(*) FILTER (WHERE ${aiUsageLogs.success} = false)::int`,
+      })
+      .from(aiUsageLogs)
+      .where(eq(aiUsageLogs.userId, userId)),
+    isOwner
+      ? db.select().from(sources).orderBy(asc(sources.name))
+      : Promise.resolve([]),
+    isOwner
+      ? db
+          .select()
+          .from(researchRuns)
+          .orderBy(desc(researchRuns.startedAt))
+          .limit(12)
+      : Promise.resolve([]),
+  ]);
 
   return (
     <AppShell
       isGuest={false}
       userName={shell.user.name}
       activeMonitoringCount={shell.activeMonitoringCount}
+      unreadNotificationCount={shell.unreadNotificationCount}
       nextBriefingLabel={shell.nextBriefingLabel}
       nextBriefingCountdown={shell.nextBriefingCountdown}
     >
@@ -131,6 +118,9 @@ export default async function EinstellungenPage() {
           sortOrder: i.sortOrder,
           enabled: i.enabled,
         }))}
+        initialPreferredLanguage={
+          (prefs?.preferredLanguage as "all" | "de" | "en") || "all"
+        }
         initialMorningTime={prefs?.morningTime || "08:00"}
         initialEveningTime={prefs?.eveningTime || "20:00"}
         initialDepth={
@@ -141,6 +131,7 @@ export default async function EinstellungenPage() {
         initialAiConfig={prefs?.aiConfig ?? DEFAULT_AI_CONFIG}
         providers={getProviderAvailability(
           decryptUserApiKeys(prefs?.encryptedApiKeys),
+          isOwner,
         )}
         sources={sourceRows.map((s) => ({
           id: s.id,
@@ -163,10 +154,10 @@ export default async function EinstellungenPage() {
           errorMessage: r.errorMessage,
         }))}
         usageSummary={{
-          tokensToday: Number(todayUsage?.tokensToday ?? 0),
-          spendTodayUsd: Number(todayUsage?.spendTodayUsd ?? 0),
-          totalRequests: Number(totals?.totalRequests ?? 0),
-          failedRequests: Number(totals?.failedRequests ?? 0),
+          tokensToday: Number(usageRow?.tokensToday ?? 0),
+          spendTodayUsd: Number(usageRow?.spendTodayUsd ?? 0),
+          totalRequests: Number(usageRow?.totalRequests ?? 0),
+          failedRequests: Number(usageRow?.failedRequests ?? 0),
         }}
         vapidPublicKey={process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || null}
       />

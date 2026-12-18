@@ -54,9 +54,29 @@ export function TokenAuthCard({
     try {
       let localTopics: Array<{ slug: string; name: string; priority: number }> =
         [];
+      let preferredLanguage: "all" | "de" | "en" | undefined;
+      const localBookmarkRawIds: number[] = [];
       try {
         const raw = localStorage.getItem("tageslage_visitor_topics");
         if (raw) localTopics = JSON.parse(raw);
+        const lang = localStorage.getItem("tageslage_visitor_lang");
+        if (lang === "all" || lang === "de" || lang === "en") {
+          preferredLanguage = lang;
+        }
+        const rawBm = localStorage.getItem("tageslage_local_bookmarks");
+        if (rawBm) {
+          const parsedBm = JSON.parse(rawBm) as Array<{ key?: string }>;
+          if (Array.isArray(parsedBm)) {
+            for (const entry of parsedBm) {
+              if (typeof entry?.key === "string" && entry.key.startsWith("live-")) {
+                const parsedId = Number(entry.key.slice(5));
+                if (Number.isInteger(parsedId) && parsedId > 0) {
+                  localBookmarkRawIds.push(parsedId);
+                }
+              }
+            }
+          }
+        }
       } catch {
         // Ignore
       }
@@ -67,6 +87,11 @@ export function TokenAuthCard({
         body: JSON.stringify({
           name: name.trim() || undefined,
           selectedTopics: localTopics.length > 0 ? localTopics : undefined,
+          preferredLanguage,
+          localBookmarkRawIds:
+            localBookmarkRawIds.length > 0
+              ? localBookmarkRawIds.slice(0, 100)
+              : undefined,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -332,7 +357,12 @@ export function TokenAuthCard({
         >
           tageslage<span className="text-[var(--status-update)]">.</span>
         </Link>
-        <p className="mt-2 text-sm text-[var(--text-secondary)]">
+        <h1 className="mt-3 font-editorial text-xl font-medium tracking-tight">
+          {mode === "create"
+            ? "Persönlichen Sync-Token erstellen"
+            : "Mit Sync-Token anmelden"}
+        </h1>
+        <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
           Persönlicher Sync ohne E-Mail und Passwort. Funktioniert wie ein Schlüssel.
         </p>
       </div>

@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { NotificationInbox } from "./notification-inbox";
 import { ThemeToggle } from "./theme-toggle";
 import { PwaRegister } from "./pwa-register";
 
@@ -24,6 +25,7 @@ interface AppShellProps {
   isGuest?: boolean;
   userName?: string;
   activeMonitoringCount?: number;
+  unreadNotificationCount?: number;
   nextBriefingLabel?: string;
   nextBriefingCountdown?: string;
 }
@@ -42,6 +44,7 @@ export function AppShell({
   isGuest = false,
   userName,
   activeMonitoringCount = 0,
+  unreadNotificationCount = 0,
   nextBriefingLabel = "Morgen-Briefing",
   nextBriefingCountdown = "08:00",
 }: AppShellProps) {
@@ -87,12 +90,20 @@ export function AppShell({
       {/* Desktop Left Sidebar */}
       <aside className="hidden md:flex md:w-[252px] md:shrink-0 md:flex-col md:justify-between md:border-r md:border-[var(--border-hairline)] md:bg-[var(--bg-surface)] md:px-4 md:py-6 md:sticky md:top-0 md:h-screen">
         <div>
-          <Link
-            href="/"
-            className="inline-flex items-baseline px-2.5 py-1 text-[28px] font-semibold tracking-tight font-editorial"
-          >
-            tageslage<span className="text-[var(--status-update)]">.</span>
-          </Link>
+          <div className="flex items-center justify-between gap-2">
+            <Link
+              href="/"
+              className="inline-flex items-baseline px-2.5 py-1 text-[28px] font-semibold tracking-tight font-editorial"
+            >
+              tageslage<span className="text-[var(--status-update)]">.</span>
+            </Link>
+            {!isGuest && (
+              <NotificationInbox
+                initialUnreadCount={unreadNotificationCount}
+                compact
+              />
+            )}
+          </div>
 
           <nav aria-label="Hauptnavigation" className="mt-8 space-y-1">
             {NAV_ITEMS.map((item) => {
@@ -162,7 +173,7 @@ export function AppShell({
                 {isGuest ? "Sync-Token" : userName || "Konto"}
               </span>
             </Link>
-            <ThemeToggle compact />
+            <ThemeToggle compact isGuest={isGuest} />
           </div>
         </div>
       </aside>
@@ -179,6 +190,12 @@ export function AppShell({
           <span className="tabular-nums rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
             {nextBriefingLabel.split(" ")[0]} · {nextBriefingCountdown}
           </span>
+          {!isGuest && (
+            <NotificationInbox
+              initialUnreadCount={unreadNotificationCount}
+              compact
+            />
+          )}
         </div>
       </header>
 
@@ -260,7 +277,7 @@ export function AppShell({
             <span className="text-xs text-[var(--text-secondary)]">
               Darstellung
             </span>
-            <ThemeToggle compact />
+            <ThemeToggle compact isGuest={isGuest} />
           </div>
         </div>
       </dialog>

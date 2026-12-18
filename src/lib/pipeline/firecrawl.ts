@@ -3,10 +3,20 @@ import { db } from "@/db";
 import { rawArticles } from "@/db/schema";
 import { assertSafeExternalUrl, safeFetchText } from "@/lib/security/ssrf";
 import { sanitizePlainText } from "@/lib/utils";
+import { extractOgImage } from "./images";
 import { isAllowedByRobots } from "./rss";
 
 const FAILED_EXTRACT_TTL_MS = 15 * 60_000;
+const MAX_FAILED_CACHE = 300;
 const failedExtractions = new Map<number, number>();
+
+function markFailed(id: number) {
+  if (failedExtractions.size >= MAX_FAILED_CACHE) {
+    const oldest = failedExtractions.keys().next().value;
+    if (oldest !== undefined) failedExtractions.delete(oldest);
+  }
+  failedExtractions.set(id, Date.now());
+}
 
 const NAV_BOILERPLATE_RE =
   /zum inhalt zur navigation|\bclose menu\b|sendungen programm podcasts|audio-archiv|menü öffnen|deutschlandradio deutschlandfunk kultur/i;
@@ -18,6 +28,9 @@ export function looksLikeNavBoilerplate(text: string): boolean {
 
 function cleanPublisherBoilerplate(text: string): string {
   return text
+    .replace(/\(Dokument,\s*öffnet ein neues Fenster\)/gi, "")
+    .replace(/\[\s*mehr\s*\]/gi, "")
+    .replace(/\s+mehr\s+(?=[A-ZÄÖÜ])/g, " ")
     .replace(/\bvorlesen\b\s*/gi, "")
     .replace(/\bDruckansicht\b\s*/gi, "")
     .replace(/\d+\s+Kommentare?\s+lesen\s*/gi, "")
@@ -25,6 +38,7 @@ function cleanPublisherBoilerplate(text: string): string {
     .replace(/\bLesezeit:\s*\d+\s*Min\.?\s*/gi, "")
     .replace(/\bInhaltsverzeichnis\b\s*/gi, "")
     .replace(/\bheise\+\s*\|\s*/gi, "")
+    .replace(/^\(g\+\)\s*/gi, "")
     .replace(/https?:\/\/\S+\.(?:mp4|webm|m3u8|jpg|jpeg|png|webp)\S*/gi, "")
     .replace(/\s*\([^)]{1,45},\s*[^)]{1,45}\)\s*$/g, "")
     .replace(/\s+/g, " ")
@@ -93,17 +107,22 @@ export interface PrefetchedRawArticle {
   summarySnippet: string;
   extractedContent: string;
   extractionMethod?: string;
+  imageUrl?: string | null;
+}
+
+export interface ExtractedArticlePayload {
+  content: string;
+  imageUrl: string | null;
 }
 
 /**
- * Extracts and caches full article text using Firecrawl (when configured)
- * or safe direct HTML-to-text fallback. Respects robots.txt, redirects,
- * byte caps and SSRF rules.
+ * Extracts and caches both main article text AND og:image in a single safe fetch
+ * and single DB update (eliminates double origin fetch on /meldung/[id]).
  */
-export async function extractArticleContent(
+export async function extractArticleWithImage(
   rawArticleId: number,
   prefetched?: PrefetchedRawArticle,
-): Promise<string> {
+): Promise<ExtractedArticlePayload> {
   const article =
     prefetched ??
     (
@@ -114,27 +133,30 @@ export async function extractArticleContent(
         .limit(1)
     )[0];
 
-  if (!article) return "";
+  if (!article) return { content: "", imageUrl: null };
+  const currentImage = article.imageUrl ?? null;
 
-  // Return cached extraction if already substantial
+  // Return cached extraction if already substantial and clean
   if (
     article.extractionMethod !== "rss" &&
     article.extractedContent.length > 400 &&
     !looksLikeNavBoilerplate(article.extractedContent)
   ) {
-    return article.extractedContent;
+    return { content: article.extractedContent, imageUrl: currentImage };
   }
 
   // Avoid repeatedly hammering failing origins on every page view
   const failedAt = failedExtractions.get(rawArticleId);
   if (failedAt && Date.now() - failedAt < FAILED_EXTRACT_TTL_MS) {
-    return article.summarySnippet || article.title;
+    return { content: article.summarySnippet || article.title, imageUrl: currentImage };
   }
 
   try {
     await assertSafeExternalUrl(article.canonicalUrl);
     const allowed = await isAllowedByRobots(article.canonicalUrl);
-    if (!allowed) return article.summarySnippet || article.title;
+    if (!allowed) {
+      return { content: article.summarySnippet || article.title, imageUrl: currentImage };
+    }
 
     const firecrawlKey = process.env.FIRECRAWL_API_KEY;
     if (firecrawlKey) {
@@ -170,7 +192,7 @@ export async function extractArticleContent(
               extractionMethod: "firecrawl",
             })
             .where(eq(rawArticles.id, rawArticleId));
-          return cleaned;
+          return { content: cleaned, imageUrl: currentImage };
         }
       }
     }
@@ -187,30 +209,63 @@ export async function extractArticleContent(
     });
 
     if (res.ok && res.text) {
-      // Respect paywall / noarchive hints where clearly declared
+      const discoveredImage = currentImage ?? extractOgImage(res.text, article.canonicalUrl);
       const isPaywalled =
         /"isAccessibleForFree"\s*:\s*(false|"False"|"false")/i.test(res.text);
       if (isPaywalled) {
-        failedExtractions.set(rawArticleId, Date.now());
-        return article.summarySnippet || article.title;
+        markFailed(rawArticleId);
+        if (!currentImage && discoveredImage) {
+          await db
+            .update(rawArticles)
+            .set({ imageUrl: discoveredImage })
+            .where(eq(rawArticles.id, rawArticleId));
+        }
+        return { content: article.summarySnippet || article.title, imageUrl: discoveredImage };
       }
 
       const cleaned = extractMainTextFromHtml(res.text, 5000);
-      if (cleaned.length > Math.max(180, article.summarySnippet.length)) {
+      const hasBetterText =
+        cleaned.length > Math.max(180, article.summarySnippet.length) &&
+        !looksLikeNavBoilerplate(cleaned);
+
+      if (hasBetterText || (!currentImage && discoveredImage)) {
+        const updates: Record<string, unknown> = {};
+        if (hasBetterText) {
+          updates.extractedContent = cleaned;
+          updates.extractionMethod = "fetch";
+        }
+        if (!currentImage && discoveredImage) {
+          updates.imageUrl = discoveredImage;
+        }
         await db
           .update(rawArticles)
-          .set({
-            extractedContent: cleaned,
-            extractionMethod: "fetch",
-          })
+          .set(updates)
           .where(eq(rawArticles.id, rawArticleId));
-        return cleaned;
       }
+
+      if (hasBetterText) {
+        return { content: cleaned, imageUrl: discoveredImage };
+      }
+      markFailed(rawArticleId);
+      return { content: article.summarySnippet || article.title, imageUrl: discoveredImage };
     }
-    failedExtractions.set(rawArticleId, Date.now());
+    markFailed(rawArticleId);
   } catch {
-    failedExtractions.set(rawArticleId, Date.now());
+    markFailed(rawArticleId);
   }
 
-  return article.summarySnippet || article.title;
+  return { content: article.summarySnippet || article.title, imageUrl: currentImage };
+}
+
+/**
+ * Extracts and caches full article text using Firecrawl (when configured)
+ * or safe direct HTML-to-text fallback. Respects robots.txt, redirects,
+ * byte caps and SSRF rules.
+ */
+export async function extractArticleContent(
+  rawArticleId: number,
+  prefetched?: PrefetchedRawArticle,
+): Promise<string> {
+  const { content } = await extractArticleWithImage(rawArticleId, prefetched);
+  return content;
 }
