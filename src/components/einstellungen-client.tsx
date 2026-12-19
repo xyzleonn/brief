@@ -325,6 +325,16 @@ export function EinstellungenClient(props: EinstellungenProps) {
     }
   }
 
+  const sourcesWithErrors: SourceItem[] = [];
+  const otherSources: SourceItem[] = [];
+  for (const source of props.sources) {
+    if (source.active && source.lastError) {
+      sourcesWithErrors.push(source);
+    } else {
+      otherSources.push(source);
+    }
+  }
+
   const tabs: Array<{ id: TabId; label: string }> = [
     { id: "interessen", label: "Interessen" },
     { id: "zeitplan", label: "Zeitplan & Limits" },
@@ -1164,8 +1174,16 @@ export function EinstellungenClient(props: EinstellungenProps) {
                   </div>
                 </div>
 
+                {sourcesWithErrors.length > 0 && (
+                  <p className="text-xs font-medium text-[var(--status-alert)]">
+                    {sourcesWithErrors.length === 1
+                      ? "1 aktive Quelle mit Fehler"
+                      : `${sourcesWithErrors.length} aktive Quellen mit Fehlern`}
+                  </p>
+                )}
+
                 <div className="divide-y divide-[var(--border-hairline)] text-xs">
-                  {props.sources.map((s) => (
+                  {[...sourcesWithErrors, ...otherSources].map((s) => (
                     <div
                       key={s.id}
                       className="flex flex-wrap items-center justify-between gap-2 py-2.5"
@@ -1178,7 +1196,13 @@ export function EinstellungenClient(props: EinstellungenProps) {
                           {s.lastFetchedLabel}
                         </span>
                         {s.lastError && (
-                          <p className="text-[var(--status-alert)]">
+                          <p
+                            className={
+                              s.active
+                                ? "text-[var(--status-alert)]"
+                                : "text-[var(--text-muted)]"
+                            }
+                          >
                             {s.lastError}
                           </p>
                         )}
