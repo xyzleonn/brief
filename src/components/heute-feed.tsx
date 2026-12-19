@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { getBriefingStats, getLiveFeedStats } from "@/lib/feed-stats";
 import { matchesUserInterest } from "@/lib/pipeline/classify";
 import { cn } from "@/lib/utils";
 
@@ -207,10 +208,12 @@ export function HeuteFeed({
     visitorTopics,
   ]);
 
-  const readCount = articles.filter((a) => a.isRead).length;
-  const totalCount = articles.length;
-  const progressPct =
-    totalCount > 0 ? Math.round((readCount / totalCount) * 100) : 0;
+  const liveStats = useMemo(
+    () => getLiveFeedStats(filteredLiveItems),
+    [filteredLiveItems],
+  );
+  const { readCount, totalCount, updateCount, progressPct } =
+    getBriefingStats(filteredArticles);
 
   const featured = filteredArticles[0] ?? null;
   const remaining = filteredArticles.slice(1);
@@ -317,32 +320,48 @@ export function HeuteFeed({
         {/* Sub-bar: Status / Progress + Refresh */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           {view === "live" ? (
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p role="status" className="text-xs text-[var(--text-secondary)]">
               <span className="tabular-nums font-medium text-[var(--text-primary)]">
-                {filteredLiveItems.length} Quellenmeldungen
-              </span>{" "}
-              · Alle 15 Min. aktualisiert
-            </p>
-          ) : (
-            <div className="flex flex-1 items-center gap-3">
-              <div
-                role="progressbar"
-                aria-label="Lesefortschritt im Briefing"
-                aria-valuemin={0}
-                aria-valuemax={totalCount}
-                aria-valuenow={readCount}
-                className="h-1.5 w-36 overflow-hidden rounded-full bg-[var(--bg-subtle)]"
-              >
-                <div
-                  className="h-full bg-[var(--accent-ink)] transition-all duration-300"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-              <span className="tabular-nums text-xs text-[var(--text-secondary)]">
-                {readCount} von {totalCount} gelesen
+                {liveStats.itemCount} {liveStats.itemCount === 1 ? "Meldung" : "Meldungen"}
               </span>
+              {liveStats.sourceCount > 0 && (
+                <span className="tabular-nums">
+                  {" "}· {liveStats.sourceCount} {liveStats.sourceCount === 1 ? "Quelle" : "Quellen"}
+                </span>
+              )}
+              {liveStats.latestPublishedLabel && (
+                <span className="tabular-nums">
+                  {" "}· Zuletzt erschienen: {liveStats.latestPublishedLabel}
+                </span>
+              )}
+            </p>
+          ) : activeBriefing ? (
+            <div className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              {!isGuest && totalCount > 0 && (
+                <div
+                  role="progressbar"
+                  aria-label="Lesefortschritt für angezeigte Meldungen"
+                  aria-valuemin={0}
+                  aria-valuemax={totalCount}
+                  aria-valuenow={readCount}
+                  className="h-1.5 w-28 overflow-hidden rounded-full bg-[var(--bg-subtle)]"
+                >
+                  <div
+                    className="h-full bg-[var(--accent-ink)] transition-all duration-300"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              )}
+              <p role="status" className="tabular-nums text-xs text-[var(--text-secondary)]">
+                {isGuest || totalCount === 0
+                  ? `${totalCount} ${totalCount === 1 ? "Meldung" : "Meldungen"}`
+                  : `${readCount} von ${totalCount} gelesen`}
+                {updateCount > 0 && (
+                  <span>{" "}· {updateCount} {updateCount === 1 ? "Update" : "Updates"}</span>
+                )}
+              </p>
             </div>
-          )}
+          ) : null}
 
           <button
             type="button"
