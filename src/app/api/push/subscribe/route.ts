@@ -4,13 +4,14 @@ import { z } from "zod";
 import { db } from "@/db";
 import { pushSubscriptions, userPreferences } from "@/db/schema";
 import { apiRoute, jsonError } from "@/lib/api/route";
-import { assertSafeExternalUrl } from "@/lib/security/ssrf";
+import { isBrowserPushEndpoint } from "@/lib/push/endpoint";
+import { isWebPushConfigured } from "@/lib/push/webpush";
 
 const SubSchema = z.object({
-  endpoint: z.string().url(),
+  endpoint: z.string().max(2048),
   keys: z.object({
-    p256dh: z.string().min(1),
-    auth: z.string().min(1),
+    p256dh: z.string().regex(/^[A-Za-z0-9_-]{87}$/),
+    auth: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
   }),
 });
 
@@ -21,10 +22,8 @@ export const POST = apiRoute(
     const parsed = SubSchema.safeParse(body);
     if (!parsed.success) return jsonError("Ungültige Push-Daten.", 400);
 
-    try {
-      const endpoint = await assertSafeExternalUrl(parsed.data.endpoint);
-      if (endpoint.protocol !== "https:") throw new Error("https required");
-    } catch {
+    if (!isWebPushConfigured()) return jsonError("Web Push ist nicht konfiguriert.", 503);
+    if (!isBrowserPushEndpoint(parsed.data.endpoint)) {
       return jsonError("Ungültiger Push-Endpunkt.", 400);
     }
 
